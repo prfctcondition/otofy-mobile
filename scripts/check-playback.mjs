@@ -1,4 +1,5 @@
 // Run against an unlocked test emulator with the Home screen already visible.
+import { reveal } from './home-screen.mjs';
 import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -31,11 +32,8 @@ async function expectTrack(title, state) {
   throw new Error('Expected ' + title + ' ' + state + '\n' + snapshot);
 }
 
-const path = '/data/local/tmp/otofy-' + process.pid + '.xml';
-shell('uiautomator', 'dump', path);
-const xml = shell('cat', path);
-shell('rm', path);
-const row = xml.match(/<node [^>]*content-desc="[^"]*01[^"]*Dawn[^"]*"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);
+const xml = await reveal(shell, 'track-dawn');
+const row = xml.match(/<node [^>]*resource-id="track-dawn"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);
 assert.ok(row && /com\.otofy\.mobile\.(dev|preview)/.test(row[0]), 'Show the Dawn on the home screen');
 const [x, y, right, bottom] = row.slice(1).map(Number);
 const start = () => shell('input', 'tap', String((x + right) >> 1), String((y + bottom) >> 1));

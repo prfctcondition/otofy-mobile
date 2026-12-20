@@ -12,11 +12,11 @@ import { copy } from './copy';
 
 const dark = {
   dark: true, bg: '#000000', ink: '#ffffff', muted: '#bdbdc2', primary: '#ffffff', onPrimary: '#000000',
-  panel: '#101013', raised: '#19191d', sheet: '#0e0e13', border: '#ffffff26', rail: '#ffffff38',
+  panel: '#08080b', raised: '#151517', sheet: '#0e0e13', border: '#ffffff30', rail: '#ffffff38',
 };
 const light = {
   dark: false, bg: '#eef2f7', ink: '#142347', muted: '#475569', primary: '#142347', onPrimary: '#fff',
-  panel: '#ffffffee', raised: '#ffffffcc', sheet: '#f8faff', border: '#ffffffee', rail: '#14234730',
+  panel: '#fffffff2', raised: '#ffffffcc', sheet: '#f8faff', border: '#ffffffee', rail: '#14234730',
 };
 
 type Menu = string | { ids: string[]; list?: db.Playlist; create?: boolean } | null;
@@ -197,7 +197,7 @@ function useSession(fontsReady: boolean) {
     else if (status.error) send('play');
   }
   const message = failure ? t.failure : status?.error ? t.playbackError : saveError ? t.storage : null;
-  return { cloud, playOnline, download, job, paused, pauseJob, cancelJob, prefs, setPrefs, colors, t, fontsReady, status, message, retry, send, edit, toggle, like,
+  return { cloud, remember, playOnline, download, job, paused, pauseJob, cancelJob, prefs, setPrefs, colors, t, fontsReady, status, message, retry, send, edit, toggle, like,
     menu, setMenu, ready: !!status && !failure, songs, search, busy, pick: () => pick(), attach: (id: string) => pick(id), refresh, lists, mutate, liked, history,
     queue, clearHistory: () => collect(true) };
 }

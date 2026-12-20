@@ -1,4 +1,4 @@
-// Start on the M2 Home screen with both album covers and the mini-player visible.
+import {screen, reveal} from './home-screen.mjs';
 import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -8,14 +8,6 @@ assert.match(serial ?? '', /^emulator-\d+$/, 'Provide a test emulator serial');
 const shell = (...args) => execFileSync('adb', ['-s', serial, 'shell', ...args], {
   encoding: 'utf8', timeout: 30000,
 });
-function screen() {
-  const path = '/data/local/tmp/mosaic-' + process.pid + '.xml';
-  shell('uiautomator', 'dump', path);
-  const xml = shell('cat', path);
-  shell('rm', path);
-  assert.match(xml, /package="com.otofy.mobile.(dev|preview)"/);
-  return xml;
-}
 function tap(xml, id) {
   const node = xml.match(new RegExp('<node [^>]*resource-id="' + id + '"[^>]*>'))?.[0];
   const box = node?.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);
@@ -31,14 +23,14 @@ function position() {
   assert.ok(session?.includes('description=Dawn') && session.includes('state=PAUSED'), 'Dawn did not pause');
   return Number(session.match(/position=(\d+)/)?.[1]);
 }
-const home = screen();
+const home = screen(shell);
 tap(home, 'tab-library');
 await wait(600);
-const library = screen();
+const library = screen(shell);
 assert.match(library, /resource-id="collection-songs"/);
 shell('input', 'keyevent', 'KEYCODE_BACK');
 await wait(650);
-tap(home, 'track-dawn');
+tap(await reveal(shell, 'track-dawn'), 'track-dawn');
 await wait(1500);
 const before = position();
 shell('cmd', 'media_session', 'dispatch', 'play');
@@ -49,14 +41,14 @@ await wait(900);
 const after = position();
 assert.ok(after > before && before > 0, `Position was reset: ${before} → ${after}`);
 await wait(600);
-const returned = screen();
+const returned = await reveal(shell, 'wave-play', false);
 assert.match(returned, /resource-id="wave-play"/);
 tap(returned, 'mini-open');
 await wait(900);
-const full = screen();
+const full = screen(shell);
 assert.doesNotMatch(full, /resource-id="tab-library"/);
 assert.match(full, /text="Dawn"/);
 shell('input', 'keyevent', 'KEYCODE_BACK');
 await wait(600);
-assert.match(screen(), /resource-id="mini-toggle"/);
+assert.match(screen(shell), /resource-id="mini-toggle"/);
 console.log('Home → Library → Back, player open/close passed at', before, '→', after, 'ms');

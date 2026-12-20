@@ -1,13 +1,14 @@
-import { Online, Wave } from './OnlinePanel';
+import { Home, Discover, isMix, CollectionHero, Shelves } from './Discover';
+import { Online } from './OnlinePanel';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, BackHandler, FlatList, Keyboard, Pressable, ScrollView, TextInput, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Alert, BackHandler, FlatList, Keyboard, Pressable, ScrollView, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useOtofy } from './context';
-import { clock, matches, title, tracks } from './model';
+import { matches } from './model';
 import * as db from './library';
 import { TrackRow } from './transport';
-import { Art, Background, Button, Icon, Label, Primary, s } from './ui';
+import { Art, Mosaic, Background, Button, Icon, Label, Primary, s } from './ui';
 
 type Page = 'home' | 'search' | 'library';
 type Category = 'all' | 'songs' | 'artists' | 'albums' | 'lists';
@@ -88,51 +89,12 @@ function GroupRow({ group, open }: { group: Group; open: (key: string) => void }
   </View>;
 }
 
-function Home({ open, groups }: { open: (key: string) => void; groups: Group[] }) {
-  const { t, colors, songs, status, ready, edit, toggle, setMenu, pick } = useOtofy();
-  const size = Math.floor((Math.min(useWindowDimensions().width, 620) - 32) * .48);
-  const current = status && songs[status.id];
-  const local = Object.values(songs).filter(song => song.added && song.uri);
-  return <>
-    <View style={{ backgroundColor: colors.panel, borderRadius: 20, padding: 14, borderWidth: 1,
-      borderColor: colors.border, gap: 14, marginBottom: 14 }}>
-      <View style={[s.row, { gap: 12 }]}>
-        <View style={[s.grow, { gap: 8 }]}>
-          <Label weight="heavy" size={24}>{t.resume}</Label>
-          <Label muted numberOfLines={2}>{current?.title} · {current?.artist || t.unknown}</Label>
-          <Primary label={status?.playing ? t.pause : t.listen} testID="wave-play" disabled={!ready}
-            icon={status?.playing ? 'pause' : 'play'} press={toggle} />
-        </View>
-        <Art id={local.length && current ? current.id : 'wave'} size={124} />
-      </View>
-      <Pressable style={[s.row, { gap: 10, minHeight: 48 }]} accessibilityRole="button" onPress={() => setMenu('queue')}>
-        <Icon name="list" /><Label>{t.queue}</Label>
-      </Pressable>
-    </View>
-    <Wave />
-    {!local.length && <Import />}
-    {groups.filter(g => ['liked','history'].includes(g.key)).map(g => <GroupRow key={g.key} group={g} open={open} />)}
-    {!!local.length && <GroupRow group={groups.find(g => g.key === 'songs')!} open={open} />}
-    <View style={[s.space, { marginVertical: 12 }]}>
-      <Label size={23} weight="heavy">{t.forYou}</Label>
-      <Button name="add" label={t.files} press={pick} />
-    </View>
-    <View style={[s.space, { alignItems: 'flex-start' }]}>
-      {tracks.map((id, i) => <Pressable key={id} disabled={!ready} onPress={() => edit('set', i, [...tracks])}
-        testID={'track-' + id} accessibilityRole="button" accessibilityLabel={'0' + (i + 1) + ', ' + title[id]}
-        onLongPress={() => setMenu(id)} style={{ width: '48%' }}>
-        <Art id={id} size={size} />
-        <Label weight="bold" size={17}>{title[id]}</Label>
-      </Pressable>)}
-    </View>
-  </>;
-}
-
 function Catalog({ page, groups, open, group, back }: {
   page: Page; groups: Group[]; open: (key: string) => void; group?: Group; back: () => void;
 }) {
-  const { t, colors, songs, search, setMenu, mutate, edit, clearHistory, ready } = useOtofy();
+  const { t, colors, prefs, download, job, songs, search, setMenu, mutate, edit, clearHistory, ready } = useOtofy();
   const [fuzzy, setFuzzy] = useState(false);
+  const [tools,setTools] = useState(false);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<Category>('all');
   const [sort, setSort] = useState<typeof sortKeys[number]>('order');
@@ -179,50 +141,67 @@ function Catalog({ page, groups, open, group, back }: {
   return <FlatList keyboardShouldPersistTaps="handled" contentContainerStyle={s.content} data={data}
     keyExtractor={item => 'key' in item ? item.key : item.id + '-' + item.i}
     ListHeaderComponent={<>
-      <View style={[s.row, { minHeight: 66, paddingRight: __DEV__ ? 44 : 0 }]}>
-        {group && <Button name="arrow-back" label={t.back} press={back} />}
-        <Label weight="heavy" size={group ? 23 : 29} numberOfLines={2} style={s.grow}>{group?.name ?? t[page]}</Label>
+      <View style={[s.row, { minHeight: group?48:66, marginHorizontal:group?-10:0,paddingRight: __DEV__ ? 44 : 0 }]}>
+        {group ? <>
+          <Button name="arrow-back" label={t.back} press={back}/>
+          <View style={s.grow}/>
+          <Button name={tools?'close':'ellipsis-horizontal'} label={tools?t.close:t.more} press={()=>setTools(v=>!v)}/>
+        </> : <>
+          <Label weight="heavy" size={32} style={s.grow}>{t[page]}</Label>
+          {page==='library' && <Button name="swap-horizontal" testID="transfer" label={t.transfer}
+            press={()=>router.navigate('/transfer')}/>}
+          <Button name="add-circle-outline" testID="create" label={t.create}
+            press={()=>setMenu({ids:[],create:true})}/>
+        </>}
+      </View>
+      {group && <CollectionHero name={group.name} count={group.ids.length}
+        duration={group.ids.reduce((n,id)=>n+songs[id].duration,0)} disabled={!ready||!playable}
+        play={()=>edit('set',0,ids)} mix={()=>edit('mix',0,ids)}
+        download={()=>{
+          const available=[...new Set(ids)].filter(id=>id.startsWith('LOCAL:audius-') && !songs[id].audioId);
+          if (!available.length) {
+            Alert.alert(t.downloads,prefs.language==='ru'?'Нет доступных для загрузки треков. Локальные файлы уже на устройстве.':'No eligible downloads. Local files are already on this device.');
+            return;
+          }
+          if (job) { Alert.alert(job); return; }
+          void download(available.map(id=>({id,source:'Audius',title:songs[id].title,artist:songs[id].artist,
+            duration:songs[id].duration,cover:songs[id].cover,url:'',downloads:true})));
+        }}>
+        {size=><Art id={group.key} ids={group.ids} size={size}/>}
+      </CollectionHero>}
+      {group && tools && <View style={[s.row,{justifyContent:'center',flexWrap:'wrap',marginBottom:8}]}>
         {list && <>
           <Button name="share-social-outline" label={t.code} disabled={!list.items.length}
-            press={() => router.push({ pathname: '/transfer', params: { list: list.id } })} />
-          <Button name="pencil" label={t.rename} press={() => setMenu({ ids: [], list })} />
+            press={()=>router.push({pathname:'/transfer',params:{list:list.id}})}/>
+          <Button name="pencil" label={t.rename} press={()=>setMenu({ids:[],list})}/>
           <Button name="trash-outline" label={t.delete}
-            press={() => confirm(t.delete + ' «' + list.name + '»?', () => { if (mutate(() => db.remove(list.id))) back(); })} />
+            press={()=>confirm(t.delete+' «'+list.name+'»?',()=>{if(mutate(()=>db.remove(list.id)))back();})}/>
         </>}
-        {!group && page === 'library' && <Button name="swap-horizontal" testID="transfer" label={t.transfer}
-          press={() => router.navigate('/transfer')} />}
-        {!group && <Button name="add-circle-outline" testID="create" label={t.create}
-          press={() => setMenu({ ids: [], create: true })} />}
-        {group?.key === 'history' && <Button name="trash-outline" label={t.clearHistory}
-          press={() => confirm(t.confirm, clearHistory)} />}
-      </View>
-      {group && <View style={[s.row, { gap: 14, marginBottom: 14 }]}>
-        <Art id={group.key} ids={group.ids} size={94} />
-        <View style={s.grow}>
-          <Label muted>{list ? t.author : t.local} · {t.songCount(group.ids.length)}</Label>
-          <Label muted>{clock(group.ids.reduce((n,id) => n + songs[id].duration, 0))}</Label>
-          <View style={s.row}>
-            <Button name="play-circle" size={40} disabled={!ready || !playable} label={t.play} press={() => edit('set', 0, ids)} />
-            <Button name="shuffle" disabled={!ready || !playable} label={t.shuffle} press={() => edit('mix', 0, ids)} />
-          </View>
-        </View>
+        {group.key==='history' && <Button name="trash-outline" label={t.clearHistory} press={()=>confirm(t.confirm,clearHistory)}/>}
       </View>}
+
       {!group && page === 'library' && <View style={{ marginBottom: 12 }}><Import /></View>}
-      <Filter value={query} change={q => { setQuery(q); setFuzzy(false); select(null); }} />
+      {!group && page==='library' && prefs.pinnedGenre && !query && filter==='all' &&
+        <Pressable accessibilityRole="button" onPress={()=>open('hyperpop')} style={[s.row,{minHeight:64,gap:12}]}>
+          <Mosaic kind="hyperpop" size={48}/>
+          <Label weight="bold" style={s.grow}>Hyperpop</Label><Icon name="bookmark"/>
+        </Pressable>}
+      {(!group || tools || !!query) && <Filter value={query} change={q => { setQuery(q); setFuzzy(false); select(null); }} />}
       {!group && page === 'search' && <Online query={query.trim()} />}
+      {!group && page==='search' && !query && <Shelves open={open}/>}
       {fuzzy && <View style={s.space}><Label muted>{t.similar}</Label>
         <Button name="close" label={t.reset} press={() => { setFuzzy(false); select(null); }} />
       </View>}
       {!group && <Chips data={['all','songs','lists','artists','albums'] as const} current={filter}
         change={key => { setFilter(key); select(null); }} />}
-      <View style={s.row}>
+      {(!group || tools || selection) && <View style={s.row}>
         <Pressable style={[s.row, { gap: 6, minHeight: 48, flex: 1 }]} accessibilityRole="button"
           onPress={() => setSort(sortKeys[(sortKeys.indexOf(sort) + 1) % (!include ? 2 : 4)])}>
           <Icon name="swap-vertical" size={18} /><Label muted size={14}>{t[sort]}</Label>
         </Pressable>
         {!!include && !!ids.length && <Button name={selection ? 'close' : 'checkbox-outline'} label={selection ? t.cancel : t.select}
           press={() => select(selection ? null : [])} />}
-      </View>
+      </View>}
       {undo && <Primary label={t.undo} icon="arrow-undo" press={() => update(undo)} />}
       {selection && <View style={[s.row, { backgroundColor: colors.raised, borderRadius: 16, paddingHorizontal: 10 }]}>
         <Label style={s.grow}>{t.songCount(selected.length)}</Label>
@@ -247,8 +226,8 @@ function Catalog({ page, groups, open, group, back }: {
       const { id, i, index } = item;
       return <TrackRow id={id} play={() => edit('set', index, ids)} checked={selection?.includes(i)}
         choose={() => select(prev => prev?.includes(i) ? prev.filter(n => n !== i) : [...prev ?? [], i])}
-        controls={list && !selection ? <>
-          {!query && sort === 'order' && <>
+        controls={group && !selection ? <>
+          {list && tools && !query && sort === 'order' && <>
             <Button name="arrow-up" label={t.up} disabled={!i} press={() => move(i,-1)} />
             <Button name="arrow-down" label={t.down} disabled={i === list.items.length - 1} press={() => move(i,1)} />
           </>}
@@ -263,7 +242,7 @@ export function Browse({ page }: { page: Page }) {
 }
 
 function ProfileBrowse({ page }: { page: Page }) {
-  const { songs, lists, liked, history, t, prefs, colors } = useOtofy();
+  const { songs, lists, liked, history, t, prefs } = useOtofy();
   const [key, setKey] = useState('');
   const groups = useMemo(() => {
     const all = Object.keys(songs);
@@ -291,25 +270,30 @@ function ProfileBrowse({ page }: { page: Page }) {
     return result;
   }, [songs, lists, liked, history, t]);
   const group = groups.find(g => g.key === key);
-  const back = () => setKey('');
+  const back = useCallback(()=>setKey(key==='sugar'||key==='glitch'?'hyperpop':''),[key]);
   useFocusEffect(useCallback(() => {
     if (!key) return;
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => { setKey(''); return true; });
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => { back(); return true; });
     return () => sub.remove();
-  }, [key]));
+  }, [key,back]));
   const open = (id: string) => { Keyboard.dismiss(); setKey(id); };
   return <View style={s.grow}>
     <Background />
     {prefs.welcome ? <Welcome /> : <SafeAreaView style={s.grow} edges={['top','left','right']}>
       <View style={s.grow}>
+        <View style={[s.grow,{opacity:key?0:1}]} importantForAccessibility={key?'no-hide-descendants':'auto'} pointerEvents={key?'none':'auto'}>
         {page === 'home' ? <ScrollView contentContainerStyle={s.content}>
-          <View style={[s.space, { minHeight: 66, paddingRight: __DEV__ ? 44 : 0 }]}>
-            <Label weight="heavy" size={30}>otofy</Label>
+          <View style={[s.space, { minHeight: 52, marginBottom:4, marginRight:-8,paddingRight: __DEV__ ? 44 : 0 }]}>
+            <Label weight="heavy" size={36}>otofy</Label>
             <Button name="settings-outline" label={t.settings} testID="settings" press={() => router.navigate('/settings')} />
           </View>
-          <Home open={open} groups={groups} />
+          <Home open={open} />
         </ScrollView> : <Catalog page={page} open={open} groups={groups} back={back} />}
-        {group && <View style={{ position: 'absolute', inset: 0, backgroundColor: colors.bg }}>
+        </View>
+        {isMix(key) && <View style={{position:'absolute',inset:0}}>
+          <Discover key={key} kind={key} open={open} back={back}/>
+        </View>}
+        {group && <View style={{ position: 'absolute', inset:0 }}>
           <Catalog key={key} page={page} open={open} groups={groups} group={group} back={back} />
         </View>}
       </View>

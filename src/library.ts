@@ -9,7 +9,7 @@ import { schema, trimHistory, recentHistory } from './schema';
 
 export type ListItem = { id: number; trackId: string; addedAt: number };
 export type Playlist = { id: number; name: string; pinned: number; items: ListItem[] };
-export type Settings = { language: 'ru' | 'en'; theme: 'system' | 'dark' | 'light'; reducedMotion: boolean; welcome: boolean };
+export type Settings = { waveArtists?:string[]; pinnedGenre?:boolean; language: 'ru' | 'en'; theme: 'system' | 'dark' | 'light'; reducedMotion: boolean; welcome: boolean };
 export let db = openDatabaseSync('otofy.db');
 let owner = '';
 export function switchProfile(id:string, prefs?:Settings) {

@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Image, Linking, Pressable, ScrollView, View } from 'react-native';
 import { useOtofy } from './context';
 import { describe, waveTracks, link, rank, type Hit, type Source } from './online';
-import { Art, Button, Icon, Label, Primary, s } from './ui';
+import { Button, Icon, Label, Primary, s } from './ui';
 
 function open(url:string) {
   Linking.openURL(url).catch(() => Alert.alert(url));
@@ -78,16 +78,18 @@ export function Online({query}:{query:string}) {
   </View>;
 }
 
-export function Wave({seed}:{seed?:string}) {
+export function useWave(seed?:string) {
   const { liked,history,songs,playOnline,prefs,t,edit } = useOtofy();
   const [busy,setBusy] = useState(false);
   const ref = useRef<AbortController|null>(null);
   useEffect(() => () => ref.current?.abort(),[]);
   const ids = seed ? [seed] : [...new Set([...liked,...history])].filter(id => songs[id]?.added);
-  const artists = [...new Set(ids.map(id => songs[id]?.artist).filter(Boolean))].slice(0,4);
+  const automatic = [...new Set(ids.map(id=>songs[id]?.artist).filter(Boolean))].slice(0,4);
+  const artists = !seed && prefs.waveArtists?.length ? prefs.waveArtists : automatic;
   const ru = prefs.language === 'ru';
-  async function start() {
+  async function start(remix=false) {
     if (busy) { ref.current?.abort(); return; }
+    if (!artists.length && !seed) { edit(remix?'mix':'set',0,['dawn','dusk']); return; }
     if (!artists.length) {
       Alert.alert(t.wave,ru?'Добавьте треки с исполнителями в избранное':'Like tracks with artists first');
       return;
@@ -101,7 +103,13 @@ export function Wave({seed}:{seed?:string}) {
       const similar = genre ? await searchSource('SC',genre,c.signal).catch(() => []) : [];
       const mix = waveTracks(groups,similar,seed);
       if (c.signal.aborted) return;
-      if (mix.length) playOnline(mix);
+      if (mix.length) {
+        if (remix) for (let i=mix.length-1;i>0;i--) {
+          const j=Math.floor(Math.random()*(i+1));
+          [mix[i],mix[j]]=[mix[j],mix[i]];
+        }
+        playOnline(mix);
+      }
       else {
         const saved = ids.filter(id => songs[id]?.uri && /^(file|asset):/.test(songs[id].uri));
         if (saved.length) edit('mix',0,saved);
@@ -109,10 +117,11 @@ export function Wave({seed}:{seed?:string}) {
       }
     } finally { if (ref.current === c) setBusy(false); }
   }
-  return <View style={[s.row,{gap:12,marginVertical:8}]}>
-    {!seed && <Art id="wave" ids={ids} size={66} />}
-    <View style={s.grow}><Primary icon={busy?'close':'radio'} label={busy?t.cancel:seed?(ru?'Радио трека':'Track radio'):t.wave} press={start} />
-      {!seed && <Label muted size={13} numberOfLines={1}>YT / SC · {artists.join(', ') || t.liked}</Label>}
-    </View>
-  </View>;
+  return {start,busy,ids,artists};
+}
+
+export function Wave({seed}:{seed:string}) {
+  const {t,prefs} = useOtofy();
+  const {start,busy} = useWave(seed);
+  return <Primary icon={busy?'close':'radio'} label={busy?t.cancel:prefs.language==='ru'?'Радио трека':'Track radio'} press={()=>start()} />;
 }

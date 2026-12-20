@@ -1,4 +1,5 @@
-import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
+import { artwork, distinctCovers, type Artwork } from './mosaic';
+import { useMemo } from 'react';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { type ComponentProps, type PropsWithChildren } from 'react';
 import { Image, Pressable, StyleSheet, Text, View, useWindowDimensions, type TextProps } from 'react-native';
@@ -21,14 +22,14 @@ export function Button({ name, label, press, color, size, disabled, testID }: {
 export function Label({ children, size = 16, weight = 'regular', muted, style, ...rest }: TextProps & {
   size?: number; weight?: 'regular' | 'bold' | 'heavy' | 'mono'; muted?: boolean;
 }) {
-  const { t, prefs, colors, fontsReady } = useOtofy();
-  const latin = prefs.language === 'en' || children === 'otofy' || children === t.album;
+  const { prefs, colors, fontsReady } = useOtofy();
+  const latin = typeof children==='string' ? !/[а-яё]/i.test(children) : prefs.language==='en';
   const font = weight === 'mono' ? 'timer' : (latin ? 'jakarta' : 'inter') + weight;
   return <Text {...rest} style={[{ color: muted ? colors.muted : colors.ink, fontSize: size,
-    fontFamily: fontsReady ? font : undefined, letterSpacing: size >= 20 ? -.7 : -.15 }, style]}>{children}</Text>;
+    fontFamily: fontsReady ? font : undefined, includeFontPadding:false, lineHeight:Math.ceil(size*(size>=26?1.18:1.32)), letterSpacing:size>=26?-1.15:size>=16?-.42:-.18 }, style]}>{children}</Text>;
 }
 export function Heading({ children }: PropsWithChildren) {
-  return <Label weight="heavy" size={23} style={{ marginTop: 18, marginBottom: 12 }}>{children}</Label>;
+  return <Label weight="heavy" size={23} style={{ marginTop: 16, marginBottom: 10 }}>{children}</Label>;
 }
 export function Background() {
   const { colors } = useOtofy();
@@ -45,51 +46,66 @@ export function Background() {
   </View>;
 }
 
-const cells = {
-  wave: [2, 3, 'wave', 0], artist: [2, 3, 'dots', 'arc'], album: [0, 1, 3, 'arc'],
-  genre: [3, 1, 'dots', 2],
-} as const;
-type Cell = typeof cells[keyof typeof cells][number];
-
-function Tile({ cell, accent, size }: { cell: Cell; accent: string; size: number }) {
-  if (typeof cell === 'number') {
-    // All four local demo photos share one sprite. Clip each cell separately.
-    return <Image source={require('../assets/demo.png')} fadeDuration={0} style={{
-      position: 'absolute', width: '200%', height: '200%',
-      left: cell % 2 ? '-100%' : 0, top: cell >= 2 ? '-100%' : 0,
-    }} />;
-  }
-  return <View style={[StyleSheet.absoluteFill, s.center, { backgroundColor: accent }]}>
-    {cell === 'wave' ? <MaterialCommunityIcons name="waves" color="white" size={size * .72} />
-      : cell === 'dots' ? <View style={s.dots}>{Array.from({ length: 9 }, (_, i) =>
-        <View key={i} style={s.dot} />)}</View> : <View style={s.arc} />}
+// The supplied artwork is a sprite. Only the square illustration is displayed,
+// with live cover images replacing individual cells as the collection fills up.
+export function Mosaic({kind,size,covers=[],tile=false}:{tile?:boolean;kind:Artwork;size:number;covers?:string[]}) {
+  const [x,y,w,h] = artwork[kind];
+  const height = tile ? Math.round(size*h/w) : size;
+  const positions = kind==='wave' || kind==='hyperpop' ? [0,1,3] :
+    kind==='weekly' ? [0,3] : kind==='daily' ? [0,2] : [0,1,2];
+  return <View style={{width:size,height,overflow:'hidden',borderRadius:kind==='wave'?2:7}}
+    accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+    <Image source={require('../design/mosaic-dark.png')} resizeMode="stretch" resizeMethod="none" fadeDuration={0}
+      style={{position:'absolute',width:size*1536/w,height:height*1024/h,left:-size*x/w,top:-height*y/h}} />
+    {positions.map((cell,index)=>covers[index] && <View key={cell} style={{
+      width:'50%',height:'50%',position:'absolute',left:cell%2?'50%':0,top:cell>=2?'50%':0,
+      filter:kind==='wave'||kind==='weekly'||kind==='daily'||(kind==='night'&&cell===2)?'grayscale(1)':undefined,
+    }}>
+      <Image source={{uri:covers[index]}} fadeDuration={0} resizeMode="cover" style={StyleSheet.absoluteFill} />
+    </View>)}
   </View>;
 }
 
 export function Art({ id, size, ids }: { id: string; size: number; ids?: string[] }) {
-  const { songs } = useOtofy();
+  const { songs,history } = useOtofy();
   const cover = songs[id]?.cover;
-  const tiles = cells[id as keyof typeof cells];
-  const art = ids?.filter(key => songs[key]?.cover || key === 'dawn' || key === 'dusk').slice(0, 3) ?? [];
+  const images = useMemo(()=>ids ? distinctCovers(ids,songs,history) : [],[ids,songs,history]);
   const palette = ['#4141d8','#a02961','#145e75','#7151a6','#215f58'];
   const accent = palette[id.charCodeAt(0) % palette.length] ?? palette[0];
+  const system = id==='liked' || id==='history' || id==='downloads';
+  if (!system && (ids || id==='wave')) return <Mosaic kind={id==='wave'?'wave':'night'} size={size} covers={images} />;
   return <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
-    style={[s.center, { overflow: 'hidden', width: size, height: size, borderRadius: size < 60 ? 7 : 12,
-      backgroundColor: '#142347', flexDirection: 'row', flexWrap: 'wrap', alignContent: 'center' }]}>
-    {id === 'liked' || id === 'history' ?
-      <Icon name={id === 'liked' ? 'heart' : 'time-outline'} color="white" size={size * .5} />
-      : id === 'dawn' || id === 'dusk' ? <Tile size={size} cell={id === 'dawn' ? 0 : 1} accent="#000" />
-      : cover ? <Image source={{ uri: cover }} style={StyleSheet.absoluteFill} />
-      : ids ? Array.from({ length: 4 }, (_, i) => <View key={i} style={s.tile}>
-        {art[i] ? <Art id={art[i]} size={size / 2} /> :
-          <Tile cell={i % 2 ? 'arc' : 'dots'} size={size / 2} accent={i === 3 ? '#142347' : accent} />}
-      </View>)
-      : !tiles ? <View style={[StyleSheet.absoluteFill, s.center, { backgroundColor: accent }]}>
-        <Icon name="musical-notes" color="white" size={size * .5} /></View>
-      : tiles.map((cell, i) => <View key={i} style={s.tile}>
-        <Tile size={size / 2} cell={cell} accent={id === 'genre' ? '#e82872' : '#2121ff'} />
-      </View>)}
+    style={[s.center, { overflow:'hidden',width:size,height:size,borderRadius:8,
+      backgroundColor:id==='liked'?'#f43f5e':system?'#142347':accent }]}>
+    {system ? <Icon name={id==='liked'?'heart':id==='history'?'time-outline':'download-outline'} color="white" size={size*.48}/>
+      : id==='dawn'||id==='dusk' ? <Image source={require('../assets/demo.png')} fadeDuration={0} style={{
+        position:'absolute',width:'200%',height:'200%',left:id==='dawn'?0:'-100%',top:0}}/>
+      : cover ? <Image source={{uri:cover}} style={StyleSheet.absoluteFill}/>
+      : <Icon name="musical-notes" color="white" size={size*.48}/>}
   </View>;
+}
+
+export function SquareButton({name,label,press,disabled,testID}:{name:Glyph;label:string;press:()=>void;disabled?:boolean;testID?:string}) {
+  const {colors} = useOtofy();
+  return <View style={[s.center,{borderRadius:11,borderWidth:1,borderColor:colors.dark?'#ffffffbb':'#fff',
+    backgroundColor:colors.dark?'#000000':'#ffffff65',height:40,width:48}]}>
+    <Button {...{name,label,press,disabled,testID}} size={22}/>
+  </View>;
+}
+
+export function Pill({label,press,disabled,testID,wide,icon='play'}:{
+  label:string;press:()=>void;disabled?:boolean;testID?:string;wide?:boolean;icon?:Glyph;
+}) {
+  const {colors} = useOtofy();
+  return <Pressable testID={testID} accessibilityRole="button" disabled={disabled} onPress={press}
+    style={({pressed})=>[s.center,{minHeight:48,opacity:disabled || pressed ? .5 : 1,flexShrink:1}]}>
+    <View style={[s.center,s.row,{backgroundColor:colors.primary,borderRadius:wide?12:28,
+      paddingHorizontal:wide?24:16,minWidth:wide?122:100,minHeight:wide?40:36,paddingVertical:6,gap:8,
+      boxShadow:colors.dark?undefined:'0px 5px 14px #1423471a'}]}>
+      <Icon name={icon} color={colors.onPrimary} size={16}/>
+      <Label weight="heavy" size={15} style={{color:colors.onPrimary,flexShrink:1}}>{label}</Label>
+    </View>
+  </Pressable>;
 }
 
 export function Primary({ label, press, icon = 'play', disabled, testID }: {
@@ -112,8 +128,4 @@ export const s = StyleSheet.create({
   icon: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   primary: { alignItems: 'center', justifyContent: 'center', minHeight: 48, borderRadius: 28,
     flexDirection: 'row', paddingHorizontal: 18, paddingVertical: 8, gap: 7 },
-  tile: { width: '50%', height: '50%', overflow: 'hidden' },
-  dots: { flexWrap: 'wrap', flexDirection: 'row', width: '66%', height: '66%', justifyContent: 'space-between', alignContent: 'space-between' },
-  dot: { width: '25%', height: '25%', borderRadius: 50, backgroundColor: 'white' },
-  arc: { width: '100%', height: '100%', backgroundColor: '#fff', borderTopLeftRadius: 200 },
 });

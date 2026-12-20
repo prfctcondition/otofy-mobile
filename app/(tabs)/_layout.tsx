@@ -23,7 +23,7 @@ export default function Navigation() {
   ] as const;
   return <Tabs backBehavior="history" screenOptions={{ headerShown: false }}
     tabBar={({ state, emitter, navigateToTab }) => prefs.welcome ? null : (
-      <View style={{ paddingBottom: keyboardY ? Math.max(0, height - keyboardY) : insets.bottom, backgroundColor: colors.bg, paddingTop: 6 }}>
+      <View style={{ paddingBottom: keyboardY ? Math.max(0, height - keyboardY) : insets.bottom, backgroundColor: colors.bg, paddingTop: 4, backgroundImage:colors.dark ? undefined : 'linear-gradient(115deg, #eef2f7, #e9edfa)' }}>
         <Mini />
         {!keyboardY && <View style={s.row}>
           {state.routes.map((route, index) => {
@@ -32,13 +32,13 @@ export default function Navigation() {
             const active = state.index === index;
             return <Pressable key={route.key} accessibilityRole="tab" accessibilityState={{ selected: active }}
               accessibilityLabel={item.title} testID={'tab-' + route.name}
-              style={[s.center, s.grow, { minHeight: 60, gap: 2, paddingVertical: 5 }]}
+              style={[s.center, s.grow, { minHeight: 56, gap: 2, paddingVertical: 4 }]}
               onPress={() => {
                 const event = emitter.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
                 if (!active && !event.defaultPrevented) navigateToTab(route.key);
               }}>
-              <Icon name={active ? item.icon : item.outline} color={active ? colors.ink : colors.muted} />
-              <Label size={12} muted={!active} weight={active ? 'bold' : 'regular'}>{item.title}</Label>
+              <Icon size={22} name={active ? item.icon : item.outline} color={active ? colors.ink : colors.muted} />
+              <Label muted={!active} size={12} weight={active ? 'bold' : 'regular'}>{item.title}</Label>
             </Pressable>;
           })}
         </View>}

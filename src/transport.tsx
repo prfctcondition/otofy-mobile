@@ -51,14 +51,14 @@ export function Issue() {
 
 export function Mini() {
   const { colors, t, status, ready, toggle, songs } = useOtofy();
-  return <View style={{ marginHorizontal: 10 }}>
+  return <View style={{ marginHorizontal: 8 }}>
     <Issue />
-    {status ? <View style={[styles.mini, { backgroundColor: colors.raised, borderColor: colors.border }]}>
+    {status ? <View style={[styles.mini, { backgroundColor: colors.dark ? '#141415' : '#ffffff99', borderColor: colors.dark ? '#ffffff39' : '#fffffffa', boxShadow:colors.dark?undefined:'0px 4px 16px #1423470c' }]}>
       <View style={s.row}>
         <Pressable accessibilityRole="button" testID="mini-open" accessibilityLabel={t.show + ', ' + songs[status.id]?.title}
-          onPress={() => router.navigate('/player')} style={[s.grow, s.row, { gap: 10, minHeight: 50 }]}>
-          <Art id={status.id} size={43} />
-          <View style={s.grow}>
+          onPress={() => router.navigate('/player')} style={[s.grow, s.row, { gap: 12, minHeight: 48 }]}>
+          <Art id={status.id} size={48} />
+          <View style={[s.grow,{paddingBottom:6}]}>
             <Label weight="bold" numberOfLines={1} size={15}>{songs[status.id]?.title}</Label>
             <Label muted numberOfLines={1} size={13}>{songs[status.id]?.artist || t.unknown}</Label>
           </View>
@@ -68,7 +68,7 @@ export function Mini() {
           <Button testID="mini-toggle" name={status.playing ? 'pause' : 'play'} label={status.playing ? t.pause : t.play}
             disabled={!ready} press={toggle} />}
       </View>
-      <Progress compact />
+      <View style={{marginLeft:60,marginTop:-3,marginRight:5}}><Progress compact /></View>
     </View> : <Label muted style={{ padding: 8 }}>{t.connecting}</Label>}
   </View>;
 }
@@ -83,12 +83,12 @@ export function TrackRow({ id, play, choose, checked, active, controls }: {
   return <View style={[s.row, { borderRadius: 12, backgroundColor: current || checked ? colors.raised : 'transparent' }]}>
     <Pressable accessibilityRole="button" testID={'track-' + id} disabled={!ready}
       onPress={checked !== undefined ? choose : !song.uri ? () => setMenu(id) : play} onLongPress={choose}
-      style={({ pressed }) => [s.row, s.grow, { minHeight: 68, padding: 6, gap: 10, opacity: pressed ? .55 : 1 }]}>
+      style={({ pressed }) => [s.row, s.grow, { minHeight: 64, paddingVertical: 6, gap: 12, opacity: pressed ? .55 : 1 }]}>
       {checked !== undefined && <Icon name={checked ? 'checkbox' : 'square-outline'} />}
-      <Art id={id} size={44} />
+      <Art id={id} size={48} />
       <View style={s.grow}>
         <Label weight="bold" numberOfLines={1}>{song.title}</Label>
-        <Label muted size={13} numberOfLines={1}>{!song.uri ? t.unavailable + ' · ' : ''}{song.artist || t.unknown} · {clock(song.duration)}{song.uri.startsWith('YT:') ? ' · YouTube Music' : song.uri.startsWith('SC:') ? ' · SoundCloud' : song.uri.startsWith('audius:') ? ' · Audius' : song.uri ? ' · ' + t.local : ''}</Label>
+        <Label muted size={13} numberOfLines={1}>{!song.uri ? t.unavailable + ' · ' : ''}{song.artist || t.unknown}</Label>
       </View>
       {current && status?.playing && <Icon name="volume-high" size={16} />}
     </Pressable>
@@ -197,7 +197,7 @@ export function ActionSheet() {
 }
 
 const styles = StyleSheet.create({
-  mini: { borderWidth: 1, borderRadius: 16, paddingHorizontal: 10, paddingVertical: 6, gap: 3 },
+  mini: { borderWidth: 1, borderRadius: 12, paddingLeft: 10, paddingRight:4, paddingVertical: 7, minHeight:64 },
   thumb: { position: 'absolute', right: -7, top: -4, width: 14, height: 14, borderRadius: 7 },
   overlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: '#0008' },
   sheet: { paddingHorizontal: 20, paddingTop: 10, borderTopLeftRadius: 24, borderTopRightRadius: 24, maxHeight: '85%' },
