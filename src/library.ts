@@ -1,3 +1,5 @@
+import { migration, commitTransfer, preview, bindFile, type Preview } from './importPlan';
+import { backup, type Collection } from './transfer';
 import { File, Paths } from 'expo-file-system';
 import { openDatabaseSync } from 'expo-sqlite';
 import player, { type Song } from '../modules/otofy-player';
@@ -11,7 +13,10 @@ const db = openDatabaseSync('otofy.db');
 const run = (sql: string, ...args: (string | number)[]) => db.runSync(sql, ...args);
 
 export function insertSong(song: Song, source = 'file') {
-  return run('INSERT OR IGNORE INTO tracks VALUES (?,?,?,?,?,?,?,?,?,?,?)', song.id, source, song.id,
+  if (source === 'file' && db.getFirstSync('SELECT 1 FROM bindings WHERE localId=?',song.id)) return 0;
+  return run(`INSERT INTO tracks VALUES (?,?,?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(id) DO UPDATE SET uri=excluded.uri,bytes=excluded.bytes,
+    cover=excluded.cover,duration=excluded.duration WHERE tracks.uri=''`, song.id, source, song.id,
     song.title, song.artist, song.album, song.duration, song.bytes, song.uri, song.cover, song.added).changes;
 }
 export function saveSettings(p: Settings) {
@@ -33,11 +38,14 @@ export function initialize(): Settings {
       p.history.forEach((id, i) => run('INSERT INTO history VALUES (?,?,?)', id, id, -i));
     });
   }
+  if (db.getFirstSync<{ user_version: number }>('PRAGMA user_version')?.user_version === 1) {
+    db.withTransactionSync(() => db.execSync(migration));
+  }
   return JSON.parse(db.getFirstSync<{value: string}>('SELECT value FROM settings WHERE id=1')!.value);
 }
 
 export const catalog = () => Object.fromEntries(db.getAllSync<Song>(
-  'SELECT * FROM tracks ORDER BY added DESC,rowid').map(song => [song.id, song] as const));
+  'SELECT tracks.*,bindings.localId AS audioId FROM tracks LEFT JOIN bindings ON tracks.id=bindings.externalId ORDER BY added DESC,tracks.rowid').map(song => [song.id, song] as const));
 export function lists() {
   const values = db.getAllSync<Playlist>('SELECT * FROM playlists ORDER BY pinned DESC,id DESC');
   const map = new Map(values.map(p => { p.items = []; return [p.id, p]; }));
@@ -85,4 +93,17 @@ export async function collect() {
     run(trimHistory);
   });
   await player.acknowledge(batch[batch.length - 1].key);
+}
+
+export function prepare(data: Collection, copy: boolean) {
+  const known = new Set(db.getAllSync<{fingerprint: string}>('SELECT fingerprint FROM transferred').map(r => r.fingerprint));
+  return preview(data, catalog(), lists(), known, copy);
+}
+export const restore = (plan: Preview) => commitTransfer(db, plan);
+export const link = (old: string, local: Omit<Song, 'added'>) => bindFile(db, old, local);
+
+export function exportLibrary() {
+  const extras = (kind: string) => db.getAllSync<{payload: string}>(
+    'SELECT payload FROM desktop WHERE kind=?', kind).map(r => JSON.parse(r.payload));
+  return backup(catalog(), lists(), likes(), extras('followedArtists'), extras('savedAlbums'));
 }

@@ -48,6 +48,7 @@ export default function Settings() {
           <Switch accessibilityLabel={t.motion} value={prefs.reducedMotion}
             onValueChange={reducedMotion => setPrefs(p => ({ ...p, reducedMotion }))} />
         </View>
+        <Primary label={t.transfer} icon="swap-horizontal" press={() => router.navigate('/transfer')} />
         <Heading>{t.space}</Heading>
         <Label muted style={{ marginBottom: 16 }}>{t.songCount(Object.keys(songs).length)} · {(Object.values(songs).reduce((n, item) => n + item.bytes, 0) / 1048576).toFixed(1)} MB</Label>
         <Primary label={t.files} icon="folder-open-outline" press={pick} disabled={busy} />

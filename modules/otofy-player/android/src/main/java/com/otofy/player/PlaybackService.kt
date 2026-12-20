@@ -28,12 +28,12 @@ class PlaybackService : MediaSessionService() {
     private val events by lazy {
         runCatching { JSONArray(prefs.getString("history", "[]")) }.getOrDefault(JSONArray())
     }
-    private data class Entry(val key: Int, val id: String, val title: String, val artist: String, val duration: Long) {
-        fun json() = JSONArray(listOf(key, id, title, artist, duration))
+    private data class Entry(val key: Int, val id: String, val title: String, val artist: String, val duration: Long, val audioId: String = id) {
+        fun json() = JSONArray(listOf(key, id, title, artist, duration, audioId))
     }
     private var rows = listOf<Entry>()
     private fun media(row: Entry) = MediaItem.Builder().setMediaId(row.key.toString())
-        .setUri(LocalAudio.uri(this, row.id))
+        .setUri(LocalAudio.uri(this, row.audioId))
         .setMediaMetadata(MediaMetadata.Builder().setTitle(row.title).setArtist(row.artist)
             .setIsPlayable(true).build()).build()
 
@@ -57,7 +57,7 @@ class PlaybackService : MediaSessionService() {
             val list = data.getJSONArray("rows")
             rows = List(list.length()) { i ->
                 val r = list.getJSONArray(i)
-                Entry(r.getInt(0), r.getString(1), r.getString(2), r.getString(3), r.getLong(4))
+                Entry(r.getInt(0), r.getString(1), r.getString(2), r.getString(3), r.getLong(4), r.optString(5, r.getString(1)))
             }
             val keys = rows.map { it.key }.toSet()
             require(rows.isNotEmpty() && keys.size == rows.size)
@@ -143,7 +143,7 @@ class PlaybackService : MediaSessionService() {
     // upcoming items on shuffle, so media keys and preloading use this order too.
     internal fun edit(action: String, key: Int, songs: List<Map<String, Any>>) {
         val input = songs.map { Entry(++serial, it["id"] as String, it["title"] as String,
-            it["artist"] as String, (it["duration"] as Number).toLong()) }
+            it["artist"] as String, (it["duration"] as Number).toLong(), it["audioId"] as? String ?: it["id"] as String) }
         val index = player.currentMediaItemIndex
         val at = rows.indexOfFirst { it.key == key }
         val keys = rows.map { it.key }

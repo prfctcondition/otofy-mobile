@@ -45,3 +45,11 @@ test('local index matches title, artist and album on 10k rows', () => {
   assert.equal(search('mix').length,10000);
   assert.deepEqual(search('not found'),[]);
 });
+
+test('optional desktop-style typo matching on imported metadata keeps exact search unchanged', () => {
+  const search = indexCatalog([{ id:'a', title:'Полёт', artist:'Echo', album:'Nightfall' }]);
+  assert.deepEqual(search('ehco'),[]);
+  assert.deepEqual(search('ehco полет',true),['a']);
+  assert.deepEqual(search('nihgtfal',true),['a']);
+  assert.deepEqual(search('blue',true),[]);
+});

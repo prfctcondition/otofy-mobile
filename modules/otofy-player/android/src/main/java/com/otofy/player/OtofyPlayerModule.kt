@@ -12,6 +12,7 @@ import expo.modules.kotlin.modules.ModuleDefinition
 
 @androidx.media3.common.util.UnstableApi
 class OtofyPlayerModule : Module() {
+    private val transfers = TransferFiles()
     private val main = Handler(Looper.getMainLooper())
     private var controller: MediaController? = null
     private var generation = 0
@@ -87,6 +88,18 @@ class OtofyPlayerModule : Module() {
                 else -> error("Unknown command")
             }
             publish()
+        }.runOnQueue(Queues.MAIN)
+        AsyncFunction("readTransfer") { source: String ->
+            transfers.read(requireNotNull(appContext.reactContext), source)
+        }
+        AsyncFunction("saveTransfer") { json: String, promise: expo.modules.kotlin.Promise ->
+            transfers.save(appContext.throwingActivity, json, promise)
+        }.runOnQueue(Queues.MAIN)
+        OnActivityResult { _, (code, result, data) ->
+            transfers.result(requireNotNull(appContext.reactContext), code, result, data?.data)
+        }
+        AsyncFunction("copyCode") { code: String ->
+            transfers.copy(requireNotNull(appContext.reactContext), code)
         }.runOnQueue(Queues.MAIN)
         AsyncFunction("importAudio") { source: String, name: String ->
             LocalAudio.read(requireNotNull(appContext.reactContext), source, name)

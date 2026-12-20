@@ -91,7 +91,7 @@ function Home({ open, groups }: { open: (key: string) => void; groups: Group[] }
   const { t, colors, songs, status, ready, edit, toggle, setMenu, pick } = useOtofy();
   const size = Math.floor((Math.min(useWindowDimensions().width, 620) - 32) * .48);
   const current = status && songs[status.id];
-  const local = Object.values(songs).filter(song => song.added);
+  const local = Object.values(songs).filter(song => song.added && song.uri);
   return <>
     <View style={{ backgroundColor: colors.panel, borderRadius: 20, padding: 14, borderWidth: 1,
       borderColor: colors.border, gap: 14, marginBottom: 14 }}>
@@ -130,6 +130,7 @@ function Catalog({ page, groups, open, group, back }: {
   page: Page; groups: Group[]; open: (key: string) => void; group?: Group; back: () => void;
 }) {
   const { t, colors, songs, search, setMenu, mutate, edit, clearHistory, ready } = useOtofy();
+  const [fuzzy, setFuzzy] = useState(false);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<Category>('all');
   const [sort, setSort] = useState<typeof sortKeys[number]>('order');
@@ -137,7 +138,7 @@ function Catalog({ page, groups, open, group, back }: {
   const [undo, setUndo] = useState<db.ListItem[] | null>(null);
   const list = group?.list;
   const rows = useMemo(() => {
-    const found = query.trim() ? new Set(search(query)) : null;
+    const found = query.trim() ? new Set(search(query, fuzzy)) : null;
     const ids = group?.ids ?? groups.find(g => g.key === 'songs')!.ids;
     const entries = ids.map((id, i) => ({ id, i }));
     const filtered = found ? entries.filter(e => found.has(e.id)) : entries;
@@ -146,8 +147,9 @@ function Catalog({ page, groups, open, group, back }: {
       - (list?.items[a.i].addedAt ?? songs[a.id].added));
     if (sort === 'byTime') filtered.sort((a,b) => songs[a.id].duration - songs[b.id].duration);
     return filtered;
-  }, [group, groups, query, sort, search, songs, list]);
+  }, [group, groups, query, fuzzy, sort, search, songs, list]);
   const ids = rows.map(r => r.id);
+  const playable = ids.some(id => songs[id]?.uri);
   const matchesGroups = group ? [] : groups.filter(g =>
     (filter === 'all' || filter === g.category) && matches(query, g.name));
   if (sort === 'byName') matchesGroups.sort((a,b) => a.name.localeCompare(b.name));
@@ -179,10 +181,14 @@ function Catalog({ page, groups, open, group, back }: {
         {group && <Button name="arrow-back" label={t.back} press={back} />}
         <Label weight="heavy" size={group ? 23 : 29} numberOfLines={2} style={s.grow}>{group?.name ?? t[page]}</Label>
         {list && <>
+          <Button name="share-social-outline" label={t.code} disabled={!list.items.length}
+            press={() => router.push({ pathname: '/transfer', params: { list: list.id } })} />
           <Button name="pencil" label={t.rename} press={() => setMenu({ ids: [], list })} />
           <Button name="trash-outline" label={t.delete}
             press={() => confirm(t.delete + ' «' + list.name + '»?', () => { if (mutate(() => db.remove(list.id))) back(); })} />
         </>}
+        {!group && page === 'library' && <Button name="swap-horizontal" testID="transfer" label={t.transfer}
+          press={() => router.navigate('/transfer')} />}
         {!group && <Button name="add-circle-outline" testID="create" label={t.create}
           press={() => setMenu({ ids: [], create: true })} />}
         {group?.key === 'history' && <Button name="trash-outline" label={t.clearHistory}
@@ -194,13 +200,16 @@ function Catalog({ page, groups, open, group, back }: {
           <Label muted>{list ? t.author : t.local} · {t.songCount(group.ids.length)}</Label>
           <Label muted>{clock(group.ids.reduce((n,id) => n + songs[id].duration, 0))}</Label>
           <View style={s.row}>
-            <Button name="play-circle" size={40} disabled={!ready || !ids.length} label={t.play} press={() => edit('set', 0, ids)} />
-            <Button name="shuffle" disabled={!ready || !ids.length} label={t.shuffle} press={() => edit('mix', 0, ids)} />
+            <Button name="play-circle" size={40} disabled={!ready || !playable} label={t.play} press={() => edit('set', 0, ids)} />
+            <Button name="shuffle" disabled={!ready || !playable} label={t.shuffle} press={() => edit('mix', 0, ids)} />
           </View>
         </View>
       </View>}
       {!group && page === 'library' && <View style={{ marginBottom: 12 }}><Import /></View>}
-      <Filter value={query} change={q => { setQuery(q); select(null); }} />
+      <Filter value={query} change={q => { setQuery(q); setFuzzy(false); select(null); }} />
+      {fuzzy && <View style={s.space}><Label muted>{t.similar}</Label>
+        <Button name="close" label={t.reset} press={() => { setFuzzy(false); select(null); }} />
+      </View>}
       {!group && <Chips data={['all','songs','lists','artists','albums'] as const} current={filter}
         change={key => { setFilter(key); select(null); }} />}
       <View style={s.row}>
@@ -226,6 +235,8 @@ function Catalog({ page, groups, open, group, back }: {
     ListEmptyComponent={<View style={[s.center, { paddingVertical: 36, gap: 12 }]}>
       <Icon name="musical-notes-outline" size={36} />
       <Label weight="bold">{query ? t.noResults : group?.key === 'liked' ? t.noLikes : t.empty}</Label>
+      {!!include && !fuzzy && query.trim().length >= 3 && query.length <= 96 &&
+        <Primary label={t.similar} icon="search-outline" press={() => setFuzzy(true)} />}
       <Label muted>{query ? t.tryAgain : group?.key === 'history' ? t.historyHint : t.goSearch}</Label>
     </View>}
     renderItem={({ item }) => {

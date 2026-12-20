@@ -82,13 +82,13 @@ export function TrackRow({ id, play, choose, checked, active, controls }: {
   const current = active ?? status?.id === id;
   return <View style={[s.row, { borderRadius: 12, backgroundColor: current || checked ? colors.raised : 'transparent' }]}>
     <Pressable accessibilityRole="button" testID={'track-' + id} disabled={!ready}
-      onPress={checked !== undefined ? choose : play} onLongPress={choose}
+      onPress={checked !== undefined ? choose : !song.uri ? () => setMenu(id) : play} onLongPress={choose}
       style={({ pressed }) => [s.row, s.grow, { minHeight: 68, padding: 6, gap: 10, opacity: pressed ? .55 : 1 }]}>
       {checked !== undefined && <Icon name={checked ? 'checkbox' : 'square-outline'} />}
       <Art id={id} size={44} />
       <View style={s.grow}>
         <Label weight="bold" numberOfLines={1}>{song.title}</Label>
-        <Label muted size={13} numberOfLines={1}>{song.artist || t.unknown} · {clock(song.duration)} · {t.local}</Label>
+        <Label muted size={13} numberOfLines={1}>{!song.uri ? t.unavailable + ' · ' : ''}{song.artist || t.unknown} · {clock(song.duration)}{song.uri ? ' · ' + t.local : ''}</Label>
       </View>
       {current && status?.playing && <Icon name="volume-high" size={16} />}
     </Pressable>
@@ -123,7 +123,7 @@ function Queue() {
 }
 
 function SheetBody() {
-  const { menu, setMenu, songs, edit, like, liked, lists, mutate, t, colors } = useOtofy();
+  const { menu, setMenu, songs, edit, like, liked, lists, mutate, t, colors, attach } = useOtofy();
   const [name, setName] = useState(typeof menu === 'object' && menu?.list?.name || '');
   const close = () => setMenu(null);
   if (!menu) return null;
@@ -144,7 +144,7 @@ function SheetBody() {
     </ScrollView>;
   }
   const song = songs[menu];
-  const info = [song.artist, song.album, clock(song.duration), t.local,
+  const info = [song.artist, song.album, clock(song.duration), song.uri ? t.local : t.unavailable,
     song.added && new Date(song.added).toLocaleDateString()].filter(Boolean).join(' · ');
   const saved = liked.includes(menu);
   return <ScrollView>
@@ -152,9 +152,12 @@ function SheetBody() {
       <Art id={menu} size={58} />
       <Label selectable style={s.grow} muted size={14}>{info}</Label>
     </View>
+    {!song.uri ? <Action icon="folder-open-outline" text={t.attach}
+      press={() => { close(); void attach(menu); }} /> : <>
     <Action icon="play" text={t.playNow} press={() => { edit('set', 0, [menu]); close(); }} />
     <Action icon="play-skip-forward" text={t.soon} press={() => { edit('soon', 0, [menu]); close(); }} />
     <Action icon="list" text={t.append} press={() => { edit('append', 0, [menu]); close(); }} />
+    </>}
     <Action icon={saved ? 'heart' : 'heart-outline'} text={saved ? t.unlike : t.like} press={() => { like(menu); close(); }} />
     <Action icon="add-circle-outline" text={t.add} press={() => setMenu({ ids: [menu] })} />
     <Action icon="share-social-outline" text={t.share} press={() => {

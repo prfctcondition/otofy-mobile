@@ -75,21 +75,28 @@ function useSession(fontsReady: boolean) {
     return () => { state.remove(); errors.remove(); };
   }, []);
 
-  async function pick() {
+  function refresh() {
+    setSongs(db.catalog());
+    setLists(db.lists());
+    setLiked(db.likes());
+    setHistory(db.history());
+  }
+  async function pick(linkId?: string) {
     if (busy) return;
     setBusy(true);
     try {
-      const result = await getDocumentAsync({ type: 'audio/*', multiple: true, copyToCacheDirectory: false });
+      const result = await getDocumentAsync({ type: 'audio/*', multiple: !linkId, copyToCacheDirectory: false });
       if (result.canceled) return;
       let added = 0, failed = 0, duplicates = 0;
       for (const asset of result.assets) {
         try {
           const song = await player.importAudio(asset.uri, asset.name);
-          if (db.insertSong({ ...song, added: Date.now() })) added++;
+          if (linkId) { db.link(linkId, song); added++; }
+          else if (db.insertSong({ ...song, added: Date.now() })) added++;
           else duplicates++;
         } catch { failed++; }
       }
-      setSongs(db.catalog());
+      refresh();
       setPrefs(p => ({ ...p, welcome: false }));
       Alert.alert(t.files, [t.imported + ' · ' + added, t.skipped + ' · ' + duplicates, t.failed + ' · ' + failed].join('\n'));
     } catch { Alert.alert(t.files, t.storage); }
@@ -99,9 +106,15 @@ function useSession(fontsReady: boolean) {
     player.command(action, value).catch(() => setFailure(true));
   }
   function edit(action: Edit, key = 0, ids: string[] = []) {
+    if (ids.length) {
+      if (action === 'set') key = ids.slice(0, key).filter(id => songs[id]?.uri).length;
+      ids = ids.filter(id => songs[id]?.uri);
+      if (!ids.length) { Alert.alert(t.unavailable); return; }
+      if (key >= ids.length) key = 0;
+    }
     const data = ids.map(id => {
       const { title, artist, duration } = songs[id];
-      return { id, title, artist, duration };
+      return { id, title, artist, duration, audioId: songs[id].audioId ?? id };
     });
     player.edit(action, key, data).catch(() => setFailure(true));
   }
@@ -122,7 +135,7 @@ function useSession(fontsReady: boolean) {
   }
   const message = failure ? t.failure : status?.error ? t.playbackError : saveError ? t.storage : null;
   return { prefs, setPrefs, colors, t, fontsReady, status, message, retry, send, edit, toggle, like,
-    menu, setMenu, ready: !!status && !failure, songs, search, busy, pick, lists, mutate, liked, history,
+    menu, setMenu, ready: !!status && !failure, songs, search, busy, pick: () => pick(), attach: (id: string) => pick(id), refresh, lists, mutate, liked, history,
     queue, clearHistory: () => collect(true) };
 }
 

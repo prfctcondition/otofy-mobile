@@ -1,6 +1,7 @@
 import { NativeModule, requireNativeModule } from 'expo-modules-core';
 
 export type Song = {
+  audioId?: string; source?: string; sourceId?: string;
   id: string; title: string; artist: string; album: string; duration: number;
   bytes: number; uri: string; cover: string; added: number;
 };
@@ -20,8 +21,11 @@ export type Edit = 'set' | 'mix' | 'soon' | 'append' | 'jump' | 'up' | 'down' | 
 declare class OtofyPlayer extends NativeModule<Events> {
   connect(): Promise<void>;
   command(action: Action, value: number): Promise<void>;
+  readTransfer(uri: string): Promise<string>;
+  saveTransfer(json: string): Promise<boolean>;
+  copyCode(code: string): Promise<void>;
   importAudio(uri: string, name: string): Promise<Omit<Song, 'added'>>;
-  edit(action: Edit, key: number, songs: Pick<Song, 'id' | 'title' | 'artist' | 'duration'>[]): Promise<void>;
+  edit(action: Edit, key: number, songs: Pick<Song, 'id' | 'title' | 'artist' | 'duration' | 'audioId'>[]): Promise<void>;
   history(): Promise<string>;
   acknowledge(key: string): Promise<void>;
 }
