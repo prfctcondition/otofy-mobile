@@ -74,7 +74,8 @@ export function pages(source: 'YT'|'SC', html: string): Hit[] {
   const rows: Hit[] = [];
   if (json) JSON.parse(json.slice(0,json.lastIndexOf('}')+1),(key,value) => {
     if (key === 'videoRenderer' && /^[\w-]{11}$/.test(value.videoId) && value.title?.runs?.[0]?.text) {
-      rows.push({source,title:value.title.runs[0].text,artist:value.ownerText?.runs?.[0]?.text || '',
+      const duration = value.lengthText?.simpleText?.split(':').reduce((n:number,v:string)=>60*n+Number(v),0)*1000;
+      rows.push({source,id:duration ? 'YT:'+value.videoId : undefined,duration,title:value.title.runs[0].text,artist:value.ownerText?.runs?.[0]?.text || '',
         url:'https://www.youtube.com/watch?v='+value.videoId});
     }
     return value;

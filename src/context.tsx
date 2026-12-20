@@ -1,3 +1,4 @@
+import { useCloud } from './cloud';
 import { getDocumentAsync } from 'expo-document-picker';
 import * as files from 'expo-file-system/legacy';
 import { allowed, type Hit } from './online';
@@ -83,6 +84,7 @@ function useSession(fontsReady: boolean) {
     setLiked(db.likes());
     setHistory(db.history());
   }
+  const cloud = useCloud(prefs,refresh);
   async function pick(linkId?: string) {
     if (busy) return;
     setBusy(true);
@@ -181,10 +183,10 @@ function useSession(fontsReady: boolean) {
   }
   function toggle() { send(status?.playing ? 'pause' : 'play'); }
   function like(id: string) {
-    write(() => { db.toggleLike(id); setLiked(db.likes()); });
+    write(() => { db.toggleLike(id); cloud.dirty(); setLiked(db.likes()); });
   }
   function mutate(operation: () => void) {
-    return write(() => { operation(); setLists(db.lists()); });
+    return write(() => { operation(); cloud.dirty(); setLists(db.lists()); });
   }
   function retry() {
     if (saveError) {
@@ -195,7 +197,7 @@ function useSession(fontsReady: boolean) {
     else if (status.error) send('play');
   }
   const message = failure ? t.failure : status?.error ? t.playbackError : saveError ? t.storage : null;
-  return { playOnline, download, job, paused, pauseJob, cancelJob, prefs, setPrefs, colors, t, fontsReady, status, message, retry, send, edit, toggle, like,
+  return { cloud, playOnline, download, job, paused, pauseJob, cancelJob, prefs, setPrefs, colors, t, fontsReady, status, message, retry, send, edit, toggle, like,
     menu, setMenu, ready: !!status && !failure, songs, search, busy, pick: () => pick(), attach: (id: string) => pick(id), refresh, lists, mutate, liked, history,
     queue, clearHistory: () => collect(true) };
 }

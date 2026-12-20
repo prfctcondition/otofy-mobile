@@ -18,6 +18,8 @@ internal object LocalAudio {
             val track = id.substringAfter("audius-")
             return Uri.parse("https://api.audius.co/v1/tracks/$track/stream")
         }
+        if (Regex("YT:[A-Za-z0-9_-]{11}").matches(id)) return Uri.parse("otofy://yt/" + id.drop(3))
+        if (Regex("SC:[0-9]{1,18}").matches(id)) return Uri.parse("otofy://sc/" + id.drop(3))
         require(hash.matches(id))
         return Uri.fromFile(File(context.filesDir, "audio/$id"))
     }

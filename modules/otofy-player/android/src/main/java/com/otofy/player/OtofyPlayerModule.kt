@@ -101,6 +101,7 @@ class OtofyPlayerModule : Module() {
         AsyncFunction("copyCode") { code: String ->
             transfers.copy(requireNotNull(appContext.reactContext), code)
         }.runOnQueue(Queues.MAIN)
+        AsyncFunction("soundCloud") { query: String, direct: Boolean -> Streams.search(query,direct) }
         AsyncFunction("importAudio") { source: String, name: String ->
             LocalAudio.read(requireNotNull(appContext.reactContext), source, name)
         }

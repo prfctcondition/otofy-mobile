@@ -258,6 +258,11 @@ function Catalog({ page, groups, open, group, back }: {
 }
 
 export function Browse({ page }: { page: Page }) {
+  const { cloud } = useOtofy();
+  return <ProfileBrowse key={cloud.profile || 'guest'} page={page} />;
+}
+
+function ProfileBrowse({ page }: { page: Page }) {
   const { songs, lists, liked, history, t, prefs, colors } = useOtofy();
   const [key, setKey] = useState('');
   const groups = useMemo(() => {

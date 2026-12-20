@@ -1,0 +1,130 @@
+package com.otofy.player
+
+import android.net.Uri
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.ResolvingDataSource
+import org.json.JSONObject
+import org.json.JSONArray
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+
+// Resolve on Media3 loader threads. Never put temporary URLs in queue snapshots.
+@UnstableApi
+internal object Streams : ResolvingDataSource.Resolver {
+    private const val sc = "https://api-v2.soundcloud.com"
+    @Volatile private var client: String? = null
+
+    private fun read(url: String, body: String? = null, visitor: String? = null): String {
+        val c = URL(url).openConnection() as HttpURLConnection
+        try {
+            c.connectTimeout = 6000
+            c.readTimeout = 9000
+            c.setRequestProperty("User-Agent","Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36")
+            if (visitor != null) {
+                c.setRequestProperty("User-Agent","Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15")
+                c.setRequestProperty("X-Goog-Visitor-Id",visitor)
+                c.setRequestProperty("Origin","https://www.youtube.com")
+                c.setRequestProperty("X-Youtube-Client-Name","101")
+                c.setRequestProperty("X-Youtube-Client-Version","1.02")
+            }
+            if (body != null) {
+                c.doOutput = true
+                c.setRequestProperty("Content-Type","application/json")
+                c.outputStream.use { it.write(body.toByteArray()) }
+            }
+            if (c.responseCode != 200) throw IOException("HTTP " + c.responseCode)
+            return c.inputStream.bufferedReader().use { it.readText() }
+        } finally { c.disconnect() }
+    }
+
+    private fun youtube(id: String): String {
+        require(Regex("[A-Za-z0-9_-]{11}").matches(id))
+        // Same anonymous session bootstrap as youtubei.js 18. Do not retain visitor data.
+        val bootstrap = read("https://www.youtube.com/sw.js_data")
+        val visitor = JSONArray(bootstrap.substringAfter(")]}'")).getJSONArray(0)
+            .getJSONArray(2).getJSONArray(0).getJSONArray(0).getString(13)
+        val context = JSONObject().put("client", JSONObject().put("clientName","VISIONOS")
+            .put("clientVersion","1.02").put("hl","en").put("visitorData",visitor))
+        val payload = JSONObject().put("context",context).put("videoId",id)
+        val data = JSONObject(read("https://www.youtube.com/youtubei/v1/player?prettyPrint=false&alt=json",
+            payload.toString(),visitor))
+        val formats = data.optJSONObject("streamingData")?.optJSONArray("adaptiveFormats")
+            ?: throw IOException("No playable YouTube Music audio")
+        return (0 until formats.length()).map { formats.getJSONObject(it) }
+            .filter { it.optString("mimeType").startsWith("audio/") &&
+                it.optString("url").startsWith("https://") &&
+                Uri.parse(it.optString("url")).host?.endsWith(".googlevideo.com") == true }
+            .sortedWith(compareByDescending<JSONObject> { it.optInt("itag") == 251 }
+                .thenByDescending { it.optInt("bitrate") })
+            .firstOrNull()?.getString("url") ?: throw IOException("No playable YouTube Music audio")
+    }
+
+    @Synchronized private fun clientId(): String {
+        client?.let { return it }
+        val assets = Regex("""<script[^>]+src="(https://[\w.-]+\.sndcdn\.com/assets/[^"]+\.js)""")
+            .findAll(read("https://soundcloud.com")).map { it.groupValues[1] }.toList()
+        for (url in assets.takeLast(6).asReversed()) {
+            val key = Regex("""client_id[:=]["']([a-zA-Z0-9]{32})["']""").find(read(url)) ?: continue
+            return key.groupValues[1].also { client = it }
+        }
+        throw IOException("SoundCloud is unavailable")
+    }
+
+    private fun query(url: String): JSONObject {
+        require(url.startsWith("$sc/"))
+        val separator = if ('?' in url) "&" else "?"
+        try { return JSONObject(read(url + separator + "client_id=" + clientId())) }
+        catch (e: IOException) {
+            if (e.message in listOf("HTTP 401","HTTP 403")) client = null
+            throw e
+        }
+    }
+
+    fun search(text: String, direct: Boolean): String {
+        val q = Uri.encode(text)
+        val result = if (direct) query("$sc/resolve?url=$q") else query("$sc/search/tracks?q=$q&limit=20")
+        val rows = if (direct) JSONArray().put(result) else result.getJSONArray("collection")
+        val tracks = JSONArray()
+        for (i in 0 until rows.length()) {
+            val t = rows.getJSONObject(i)
+            if (t.optString("kind") != "track") continue
+            tracks.put(JSONObject().put("source","SC").put("title",t.getString("title"))
+                .put("artist",t.getJSONObject("user").getString("username")).put("duration",t.optLong("duration"))
+                .put("url",t.getString("permalink_url")).put("plays",t.optLong("playback_count"))
+                .put("cover",t.optString("artwork_url","").replace("-large.","-t500x500."))
+                .put("genre",t.optString("genre",""))
+                .apply { if (available(t)) put("id","SC:"+t.getLong("id")) })
+        }
+        return tracks.toString()
+    }
+
+    private fun available(t: JSONObject) = t.optBoolean("streamable") && !t.optBoolean("snipped") &&
+        t.optString("policy") !in listOf("SNIP","BLOCK") && t.optLong("duration") > 0
+
+    private fun soundCloud(id: String): String {
+        require(Regex("[0-9]{1,18}").matches(id))
+        val t = query("$sc/tracks/$id")
+        if (!available(t)) throw IOException("Unavailable track")
+        val formats = t.getJSONObject("media").getJSONArray("transcodings")
+        val choices = (0 until formats.length()).map { formats.getJSONObject(it) }
+            .filter { it.getJSONObject("format").getString("protocol") == "hls" &&
+                !it.optBoolean("snipped") && !it.optString("url").contains("preview-media") }
+            .sortedByDescending { it.optString("preset") == "aac_160k" }
+        for (choice in choices) {
+            val url = try { query(choice.getString("url")).optString("url") } catch (_: IOException) { continue }
+            if (url.startsWith("https://") && Uri.parse(url).host?.let { it.endsWith(".sndcdn.com") || it.endsWith(".soundcloud.cloud") } == true) return url
+        }
+        throw IOException("No playable SoundCloud stream")
+    }
+
+    override fun resolveDataSpec(dataSpec: DataSpec): DataSpec {
+        val uri = dataSpec.uri
+        if (uri.scheme != "otofy") return dataSpec
+        try {
+            val id = requireNotNull(uri.lastPathSegment)
+            return dataSpec.withUri(Uri.parse(if (uri.host == "yt") youtube(id) else soundCloud(id)))
+        } catch (e: Exception) { throw IOException("Stream unavailable",e) }
+    }
+}

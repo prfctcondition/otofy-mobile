@@ -1,17 +1,18 @@
+import { searchSource } from './catalogs';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Image, Linking, Pressable, ScrollView, View } from 'react-native';
 import { useOtofy } from './context';
-import { describe, waveTracks, link, lookup, rank, type Hit, type Source } from './online';
+import { describe, waveTracks, link, rank, type Hit, type Source } from './online';
 import { Art, Button, Icon, Label, Primary, s } from './ui';
 
 function open(url:string) {
   Linking.openURL(url).catch(() => Alert.alert(url));
 }
-const sources: Source[] = ['Audius','YT','SC'];
+const sources: Source[] = ['YT','SC'];
 export function Online({query}:{query:string}) {
   const { colors,t,prefs,playOnline,download,job,paused,pauseJob,cancelJob,songs } = useOtofy();
   const ru = prefs.language === 'ru';
-  const [mode,modeTo] = useState<Source|'All'|'Local'>('Local');
+  const [mode,modeTo] = useState<Source|'All'|'Local'>('All');
   const [raw,setRaw] = useState(false);
   const [retry,again] = useState(0);
   const [result,set] = useState<{key:string; rows:Hit[]; errors:string[]; loading:boolean}>();
@@ -22,18 +23,18 @@ export function Online({query}:{query:string}) {
     const c = new AbortController();
     const timer = setTimeout(async () => {
       const direct = link(query);
-      if (direct && direct.source !== 'Audius') {
+      if (direct && direct.source === 'Spotify') {
         set({key,rows:[direct],errors:[],loading:true});
         const hit = await describe(direct,c.signal).catch(() => direct);
         if (!c.signal.aborted) set({key,rows:[hit],errors:[],loading:false});
         return;
       }
-      const selected: Source[] = direct ? ['Audius'] : mode === 'All' ? sources : [mode];
+      const selected: Source[] = direct ? [direct.source as Source] : mode === 'All' ? sources : [mode];
       let pending = selected.length;
       const errors:string[] = [], items:Hit[] = [];
       await Promise.all(selected.map(async source => {
         try {
-          items.push(...await lookup(source,query,c.signal));
+          items.push(...await searchSource(source,query,c.signal));
         } catch (e) { errors.push(source+' · '+(e instanceof Error ? e.message : t.failure)); }
         if (c.signal.aborted) return;
         const rows = direct ? (items.length ? items : [direct]) : rank(query,items,raw);
@@ -51,7 +52,7 @@ export function Online({query}:{query:string}) {
       {(['Local','All',...sources,raw?'Raw':'Clean'] as const).map(x =>
         <Pressable key={x} onPress={() => x === 'Clean' || x === 'Raw' ? setRaw(!raw) : modeTo(x)}
           style={[s.center,{minHeight:48,paddingHorizontal:10,borderBottomWidth:2,borderColor:x===mode?colors.ink:'transparent'}]}>
-          <Label size={14} muted={mode!==x} weight="bold">{x==='Local'?t.local:x==='All'?t.all:x}</Label>
+          <Label size={14} muted={mode!==x} weight="bold">{x==='Local'?t.local:x==='All'?t.all:x==='YT'?'YT Music':x}</Label>
         </Pressable>)}
     </ScrollView>
     {active && (!current || current.loading) && <ActivityIndicator color={colors.ink} />}
@@ -94,15 +95,15 @@ export function Wave({seed}:{seed?:string}) {
     const c = ref.current = new AbortController();
     setBusy(true);
     try {
-      const groups = await Promise.all(artists.map(async a => rank(a,await lookup('Audius',a,c.signal).catch(() => []),false)
+      const groups = await Promise.all(artists.map(async a => rank(a,await searchSource(seed?.startsWith('SC:') ? 'SC' : 'YT',a,c.signal).catch(() => []),false)
         .filter(r => r.id && r.id !== seed)));
-      const genre = groups.find(g => g.length)?.[0].genre;
-      const similar = genre ? await lookup('Audius',genre,c.signal).catch(() => []) : [];
+      const genre = groups.find(g => g.length)?.[0].genre || artists[0];
+      const similar = genre ? await searchSource('SC',genre,c.signal).catch(() => []) : [];
       const mix = waveTracks(groups,similar,seed);
       if (c.signal.aborted) return;
       if (mix.length) playOnline(mix);
       else {
-        const saved = ids.filter(id => songs[id]?.uri && !songs[id].uri.startsWith('audius:'));
+        const saved = ids.filter(id => songs[id]?.uri && /^(file|asset):/.test(songs[id].uri));
         if (saved.length) edit('mix',0,saved);
         else Alert.alert(t.wave,t.noResults);
       }
@@ -111,7 +112,7 @@ export function Wave({seed}:{seed?:string}) {
   return <View style={[s.row,{gap:12,marginVertical:8}]}>
     {!seed && <Art id="wave" ids={ids} size={66} />}
     <View style={s.grow}><Primary icon={busy?'close':'radio'} label={busy?t.cancel:seed?(ru?'Радио трека':'Track radio'):t.wave} press={start} />
-      {!seed && <Label muted size={13} numberOfLines={1}>Audius · {artists.join(', ') || t.liked}</Label>}
+      {!seed && <Label muted size={13} numberOfLines={1}>YT / SC · {artists.join(', ') || t.liked}</Label>}
     </View>
   </View>;
 }

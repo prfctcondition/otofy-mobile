@@ -2,7 +2,7 @@
 
 React Native и TypeScript. Целевая платформа — только Android. Аудио — Kotlin и Media3, сервер — Cloudflare Workers, хранилище — Supabase.
 
-M4 — локальная медиатека с обменом OTO, импортом и экспортом .oto и переносом из старой альфы через промежуточный экспортёр. Облачный обмен запланирован на M4b, поиск по онлайн-каталогам на M5. Исходники предыдущей версии доступны в [v0.1.0-alpha](https://github.com/prfctcondition/otofy-mobile/tree/v0.1.0-alpha).
+M4 — локальная медиатека с обменом OTO, импортом и экспортом .oto и переносом из старой альфы через промежуточный экспортёр. [Preview M5b](docs/m5.md) добавляет воспроизведение YouTube Music и SoundCloud через Media3 и вход в аккаунт Otofy Cloud для обмена плейлистами и избранным. Исходники предыдущей версии доступны в [v0.1.0-alpha](https://github.com/prfctcondition/otofy-mobile/tree/v0.1.0-alpha).
 
 - [M4 · перенос и обмен коллекцией](docs/m4.md)
 - [ПК 1.2.31 · журнал 23 коммитов и 95 файлов](docs/desktop-2026-12-20.md)

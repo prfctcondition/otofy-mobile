@@ -1,5 +1,8 @@
 package com.otofy.player
 
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.ResolvingDataSource
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import android.os.Handler
 import android.os.Looper
 import androidx.media3.common.*
@@ -25,15 +28,16 @@ class PlaybackService : MediaSessionService() {
     private var serial = 0
     private var lastPlayed = -1
     private var editing = false
-    private val events by lazy {
+    private var events = JSONArray()
+    private fun loadEvents(): JSONArray =
         runCatching { JSONArray(prefs.getString("history", "[]")) }.getOrDefault(JSONArray())
-    }
     private data class Entry(val key: Int, val id: String, val title: String, val artist: String, val duration: Long, val audioId: String = id) {
         fun json() = JSONArray(listOf(key, id, title, artist, duration, audioId))
     }
     private var rows = listOf<Entry>()
     private fun media(row: Entry) = MediaItem.Builder().setMediaId(row.key.toString())
         .setUri(LocalAudio.uri(this, row.audioId))
+        .apply { if (row.audioId.startsWith("SC:")) setMimeType(MimeTypes.APPLICATION_M3U8) }
         .setMediaMetadata(MediaMetadata.Builder().setTitle(row.title).setArtist(row.artist)
             .setIsPlayable(true).build()).build()
 
@@ -48,7 +52,10 @@ class PlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        events = loadEvents()
+        val sources = ResolvingDataSource.Factory(DefaultDataSource.Factory(this), Streams)
         val engine = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(sources))
             .setAudioAttributes(AudioAttributes.DEFAULT, true)
             .setHandleAudioBecomingNoisy(true).setWakeMode(C.WAKE_MODE_LOCAL).build()
         session = MediaSession.Builder(this, engine).build()
@@ -150,6 +157,17 @@ class PlaybackService : MediaSessionService() {
         editing = true
         try {
             when (action) {
+                "profile" -> {
+                    player.pause()
+                    player.stop()
+                    events = JSONArray()
+                    prefs.edit().remove("history").apply()
+                    rows = DemoQueue.tracks.map { Entry(++serial, it.id, it.title, "Otofy", DemoQueue.DURATION_MS) }
+                    order.original = rows.map { it.key }
+                    order.pending = emptyList()
+                    order.shuffled = false
+                    player.setMediaItems(rows.map(::media), 0, 0)
+                }
                 "set", "mix" -> {
                     require(key in input.indices)
                     order.original = input.map { it.key }

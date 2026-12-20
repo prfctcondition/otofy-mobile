@@ -1,3 +1,4 @@
+import { cloudSchema } from './cloudData';
 import { migration, commitTransfer, preview, bindFile, type Preview } from './importPlan';
 import { backup, type Collection } from './transfer';
 import { File, Paths } from 'expo-file-system';
@@ -9,7 +10,18 @@ import { schema, trimHistory, recentHistory } from './schema';
 export type ListItem = { id: number; trackId: string; addedAt: number };
 export type Playlist = { id: number; name: string; pinned: number; items: ListItem[] };
 export type Settings = { language: 'ru' | 'en'; theme: 'system' | 'dark' | 'light'; reducedMotion: boolean; welcome: boolean };
-const db = openDatabaseSync('otofy.db');
+export let db = openDatabaseSync('otofy.db');
+let owner = '';
+export function switchProfile(id:string, prefs?:Settings) {
+  if (id && !/^[a-f0-9-]{36}$/i.test(id)) throw Error('Invalid account');
+  const previous = db, oldOwner = owner;
+  db = openDatabaseSync(id ? 'otofy-'+id+'.db' : 'otofy.db');
+  owner = id;
+  try {
+    initialize();
+    if (prefs) saveSettings({...prefs,welcome:false});
+  } catch (e) { db=previous; owner=oldOwner; throw e; }
+}
 const run = (sql: string, ...args: (string | number)[]) => db.runSync(sql, ...args);
 
 export function insertSong(song: Song, source = 'file') {
@@ -27,7 +39,7 @@ export function initialize(): Settings {
   if (db.getFirstSync<{ user_version: number }>('PRAGMA user_version')?.user_version === 0) {
     const file = new File(Paths.document, 'mosaic-v1.json');
     let legacy: unknown;
-    try { if (file.exists) legacy = JSON.parse(file.textSync()); } catch { /* Leave original file untouched. */ }
+    try { if (!owner && file.exists) legacy = JSON.parse(file.textSync()); } catch { /* Leave original file untouched. */ }
     const p = profileFrom(legacy);
     db.withTransactionSync(() => {
       db.execSync(schema);
@@ -41,12 +53,13 @@ export function initialize(): Settings {
   if (db.getFirstSync<{ user_version: number }>('PRAGMA user_version')?.user_version === 1) {
     db.withTransactionSync(() => db.execSync(migration));
   }
+  if (owner) db.execSync(cloudSchema);
   return JSON.parse(db.getFirstSync<{value: string}>('SELECT value FROM settings WHERE id=1')!.value);
 }
 
 export const catalog = () => Object.fromEntries(db.getAllSync<Song>(
-  'SELECT tracks.*,bindings.localId AS audioId FROM tracks LEFT JOIN bindings ON tracks.id=bindings.externalId ORDER BY added DESC,tracks.rowid').map(song => [song.id, !song.uri && /^LOCAL:audius-[a-zA-Z0-9]{3,24}$/.test(song.id)
-    ? { ...song, uri: 'audius://' + song.sourceId } : song] as const));
+  'SELECT tracks.*,bindings.localId AS audioId FROM tracks LEFT JOIN bindings ON tracks.id=bindings.externalId ORDER BY added DESC,tracks.rowid').map(song => [song.id, !song.uri && /^(LOCAL:audius-[a-zA-Z0-9]{3,24}|YT:[\w-]{11}|SC:\d{1,18})$/.test(song.id)
+    ? { ...song, uri: (song.source === 'LOCAL' ? 'audius' : song.source) + '://' + song.sourceId } : song] as const));
 export function lists() {
   const values = db.getAllSync<Playlist>('SELECT * FROM playlists ORDER BY pinned DESC,id DESC');
   const map = new Map(values.map(p => { p.items = []; return [p.id, p]; }));
@@ -87,8 +100,9 @@ export const clear = () => run('DELETE FROM history');
 
 // Acknowledge only committed events. Replaying a batch after process death is idempotent.
 export async function collect() {
+  const original = db;
   const batch: {key: string; id: string; time: number}[] = JSON.parse(await player.history());
-  if (!batch.length) return;
+  if (original !== db || !batch.length) return;
   db.withTransactionSync(() => {
     batch.forEach(e => run('INSERT OR IGNORE INTO history VALUES (?,?,?)', e.key, e.id, e.time));
     run(trimHistory);
@@ -114,8 +128,8 @@ export function saveOnline(rows: import('./online').Hit[], ids: string[]) {
     for (const row of rows) {
       if (!row.id || !row.duration) continue;
       const clean = (s:string) => s.replace(/[\x00-\x1f]/g,' ').trim().slice(0,512);
-      insertSong({id:row.id,sourceId:row.id.slice(6),title:clean(row.title) || 'Audius',artist:clean(row.artist),
-        album:'',duration:Math.round(row.duration),bytes:0,uri:'',cover:row.cover || '',added:Date.now()},'LOCAL');
+      insertSong({id:row.id,sourceId:row.id.split(':')[1],title:clean(row.title) || row.source,artist:clean(row.artist),
+        album:'',duration:Math.round(row.duration),bytes:0,uri:'',cover:row.cover || '',added:Date.now()},row.id.split(':')[0]);
       ids.push(row.id);
     }
   });

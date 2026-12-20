@@ -1,0 +1,68 @@
+import player from '../modules/otofy-player';
+import { describe, link, lookup, type Hit, type Source } from './online';
+
+type Renderer = {
+  playlistItemData?: {videoId:string};
+  flexColumns?: {musicResponsiveListItemFlexColumnRenderer:{text:{runs:{text:string}[]}}}[];
+  thumbnail?: {musicThumbnailRenderer:{thumbnail:{thumbnails:{url:string}[]}}};
+};
+
+async function music(query:string,signal:AbortSignal):Promise<Hit[]> {
+  const res = await fetch('https://music.youtube.com/youtubei/v1/search?prettyPrint=false',{
+    signal, method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({context:{client:{clientName:'WEB_REMIX',clientVersion:'1.20250915.03.00',hl:'en'}},
+      query,params:'EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D'})
+  });
+  if (!res.ok) throw Error('HTTP '+res.status);
+  const data = await res.json();
+  const sections = data.contents?.tabbedSearchResultsRenderer?.tabs?.[0]?.tabRenderer?.content?.sectionListRenderer?.contents || [];
+  const rows: Hit[] = [];
+  for (const section of sections) for (const item of section.musicShelfRenderer?.contents || []) {
+    const row:Renderer = item.musicResponsiveListItemRenderer || {};
+    const id = row.playlistItemData?.videoId;
+    const columns = row.flexColumns?.map(c => c.musicResponsiveListItemFlexColumnRenderer.text.runs.map(r => r.text));
+    const title = columns?.[0]?.[0], artist = columns?.[1]?.[0] || '';
+    const clock = columns?.[1]?.find(s=>/^\d+(:\d\d){1,2}$/.test(s));
+    if (!id || !/^[\w-]{11}$/.test(id) || !title || !clock) continue;
+    const duration = clock.split(':').reduce((n,v)=>60*n+Number(v),0)*1000;
+    const cover = row.thumbnail?.musicThumbnailRenderer.thumbnail.thumbnails.slice(-1)[0]?.url;
+    rows.push({source:'YT',id:'YT:'+id,title,artist,duration,cover,url:'https://music.youtube.com/watch?v='+id});
+  }
+  return rows;
+}
+
+const cache = new Map<string,{time:number;rows:Hit[]}>();
+export async function searchSource(source:Source,query:string,signal:AbortSignal):Promise<Hit[]> {
+  const direct = link(query);
+  const key = source+':'+(direct ? query : query.toLowerCase());
+  const old = cache.get(key);
+  if (old && Date.now()-old.time<300000) return old.rows;
+  const c = new AbortController();
+  const stop = () => c.abort();
+  if (signal.aborted) throw Error('Cancelled');
+  signal.addEventListener('abort',stop);
+  const timer = setTimeout(stop,12000);
+  try {
+    let rows:Hit[];
+    if (source==='SC') {
+      rows = JSON.parse(await player.soundCloud(direct?.url || query,!!direct));
+    } else if (source==='YT' && direct) {
+      const hit = await describe(direct,c.signal).catch(()=>direct);
+      const id = direct.url.match(/(?:[?&]v=|youtu\.be\/|\/shorts\/|\/embed\/)([\w-]{11})(?:[?&#/]|$)/)?.[1];
+      if (!id) return [hit];
+      const info = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false',{
+        signal:c.signal,method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({context:{client:{clientName:'IOS',clientVersion:'20.10.4',hl:'en'}},videoId:id})
+      }).then(r=>r.json()).then(r=>r.videoDetails).catch(()=>null);
+      rows = [{...hit,id:'YT:'+id,duration:Number(info?.lengthSeconds)*1000 || 1,
+        title:info?.title || hit.title,artist:info?.author || hit.artist,cover:'https://i.ytimg.com/vi/'+id+'/hqdefault.jpg'}];
+    } else if (source==='YT') {
+      rows = await music(query,c.signal).catch(()=>[]);
+      if (!rows.length) rows = await lookup('YT',query,c.signal);
+    } else return lookup(source,query,signal);
+    if (c.signal.aborted) throw Error('Cancelled');
+    if (cache.size>=80) cache.delete(cache.keys().next().value!);
+    if (rows.length) cache.set(key,{time:Date.now(),rows});
+    return rows;
+  } finally { clearTimeout(timer); signal.removeEventListener('abort',stop); }
+}

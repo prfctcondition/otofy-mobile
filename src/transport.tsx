@@ -88,7 +88,7 @@ export function TrackRow({ id, play, choose, checked, active, controls }: {
       <Art id={id} size={44} />
       <View style={s.grow}>
         <Label weight="bold" numberOfLines={1}>{song.title}</Label>
-        <Label muted size={13} numberOfLines={1}>{!song.uri ? t.unavailable + ' · ' : ''}{song.artist || t.unknown} · {clock(song.duration)}{song.uri.startsWith('audius:') ? ' · Audius' : song.uri ? ' · ' + t.local : ''}</Label>
+        <Label muted size={13} numberOfLines={1}>{!song.uri ? t.unavailable + ' · ' : ''}{song.artist || t.unknown} · {clock(song.duration)}{song.uri.startsWith('YT:') ? ' · YouTube Music' : song.uri.startsWith('SC:') ? ' · SoundCloud' : song.uri.startsWith('audius:') ? ' · Audius' : song.uri ? ' · ' + t.local : ''}</Label>
       </View>
       {current && status?.playing && <Icon name="volume-high" size={16} />}
     </Pressable>
@@ -144,7 +144,7 @@ function SheetBody() {
     </ScrollView>;
   }
   const song = songs[menu];
-  const info = [song.artist, song.album, clock(song.duration), song.uri.startsWith('audius:') ? 'Audius' : song.uri ? t.local : t.unavailable,
+  const info = [song.artist, song.album, clock(song.duration), song.uri.startsWith('YT:') ? 'YouTube Music' : song.uri.startsWith('SC:') ? 'SoundCloud' : song.uri.startsWith('audius:') ? 'Audius' : song.uri ? t.local : t.unavailable,
     song.added && new Date(song.added).toLocaleDateString()].filter(Boolean).join(' · ');
   const saved = liked.includes(menu);
   return <ScrollView>

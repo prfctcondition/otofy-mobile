@@ -1,3 +1,4 @@
+import { Account } from '../src/Account';
 import { router } from 'expo-router';
 import { Pressable, ScrollView, Switch, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -18,6 +19,7 @@ export default function Settings() {
           <Label size={26} weight="heavy" style={s.grow}>{t.settings}</Label>
         </View>
         <Issue />
+        <Account />
         <Heading>{t.theme}</Heading>
         <View style={panel}>
           {themes.map(theme => (
