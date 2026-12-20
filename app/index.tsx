@@ -50,14 +50,14 @@ export default function Home() {
     player.command(action, value).catch(() => setFailure('Команда не выполнена'));
   }
   const night = state?.id === 'dusk';
-  const position = state?.position ?? 0;
   const duration = state?.duration ?? 16000;
+  const position = Math.min(state?.position ?? 0, duration);
   const disabled = !state || !!failure;
 
   return (
     <SafeAreaView style={s.screen}>
       <ScrollView contentContainerStyle={s.body}>
-        <View style={s.row}>
+        <View style={[s.row, { paddingRight: __DEV__ ? 50 : 0 }]}>
           <Text style={s.brand}>otofy</Text>
           <Text style={s.meta}>Локальные треки</Text>
         </View>
@@ -71,7 +71,7 @@ export default function Home() {
           onPress={e => send('seek', duration * e.nativeEvent.locationX / seekWidth)}
           onLayout={e => setSeekWidth(Math.max(1, e.nativeEvent.layout.width))} style={s.seek}>
           <View pointerEvents="none" style={s.rail}>
-            <View style={[s.fill, { width: `${100 * Math.min(position / duration, 1)}%` }]} />
+            <View style={[s.fill, { width: `${100 * position / duration}%` }]} />
           </View>
         </Pressable>
         <View style={[s.row, { marginTop: -10 }]} pointerEvents="none">
@@ -97,7 +97,7 @@ export default function Home() {
         {state?.error && <Text style={s.meta}>{state.error} · Нажмите «Играть» для повтора</Text>}
         <Text style={s.heading}>Очередь</Text>
         {tracks.map((title, index) => (
-          <Pressable key={title} accessibilityRole="button" disabled={disabled}
+          <Pressable key={title} accessibilityRole="button" accessibilityLabel={'0' + (index + 1) + ', ' + title} disabled={disabled}
             style={[s.track, state?.title === title && s.active]} onPress={() => send('select', index)}>
             <Text style={s.meta}>0{index + 1}</Text>
             <Text style={s.trackName}>{title}</Text>
@@ -121,8 +121,8 @@ const s = StyleSheet.create({
     borderRadius: 12, overflow: 'hidden', marginVertical: 24 },
   tile: { ...center, width: '50%', height: '50%' },
   orb: { width: '63%', aspectRatio: 1, backgroundColor: '#fff', borderRadius: 100 },
-  dots: { flexWrap: 'wrap', flexDirection: 'row', width: '66%', aspectRatio: 1, justifyContent: 'space-between', alignContent: 'space-between' },
-  dot: { width: '26%', aspectRatio: 1, borderRadius: 20, backgroundColor: '#111' },
+  dots: { flexWrap: 'wrap', flexDirection: 'row', width: '66%', height: '66%', justifyContent: 'space-between', alignContent: 'space-between' },
+  dot: { width: '26%', height: '26%', borderRadius: 20, backgroundColor: '#111' },
   arc: { width: '100%', height: '100%', backgroundColor: '#fff', borderTopLeftRadius: 160 },
   title: { color: 'white', fontSize: 34, fontWeight: '800', letterSpacing: -1 },
   seek: { height: 48, justifyContent: 'center' },
