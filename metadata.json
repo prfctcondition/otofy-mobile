@@ -1,6 +1,0 @@
-{
-  "name": "Otofy Mobile",
-  "description": "Minimalist Japanese Liquid Glass mobile music streaming client with studio equalizer and synchronized karaoke lyrics.",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
-}
