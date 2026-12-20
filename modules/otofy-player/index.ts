@@ -1,26 +1,28 @@
 import { NativeModule, requireNativeModule } from 'expo-modules-core';
 
-export type PlaybackState = {
-  revision: number;
-  id: 'dawn' | 'dusk';
-  title: string;
-  playing: boolean;
-  buffering: boolean;
-  position: number;
-  duration: number;
-  error: string | null;
+export type Song = {
+  id: string; title: string; artist: string; album: string; duration: number;
+  bytes: number; uri: string; cover: string; added: number;
 };
-
+export type Entry = { key: number; id: string };
+export type PlaybackState = {
+  revision: number; id: string; index: number; playing: boolean; buffering: boolean;
+  position: number; duration: number; error: string | null;
+  repeat: number; shuffle: boolean; queue?: Entry[]; pendingHistory: boolean;
+};
 type Events = {
   state: (snapshot: PlaybackState) => void;
   failure: (error: { message: string }) => void;
 };
-
-export type Action = 'play' | 'pause' | 'previous' | 'next' | 'select' | 'seek';
+export type Action = 'play' | 'pause' | 'previous' | 'next' | 'seek';
+export type Edit = 'set' | 'mix' | 'soon' | 'append' | 'jump' | 'up' | 'down' | 'remove' | 'clear' | 'shuffle' | 'repeat';
 
 declare class OtofyPlayer extends NativeModule<Events> {
   connect(): Promise<void>;
   command(action: Action, value: number): Promise<void>;
+  importAudio(uri: string, name: string): Promise<Omit<Song, 'added'>>;
+  edit(action: Edit, key: number, songs: Pick<Song, 'id' | 'title' | 'artist' | 'duration'>[]): Promise<void>;
+  history(): Promise<string>;
+  acknowledge(key: string): Promise<void>;
 }
-
 export default requireNativeModule<OtofyPlayer>('OtofyPlayer');

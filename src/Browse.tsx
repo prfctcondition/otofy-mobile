@@ -1,179 +1,299 @@
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
-import { Alert, BackHandler, Keyboard, Pressable, ScrollView, StyleSheet, TextInput, View, useWindowDimensions } from 'react-native';
+import { useCallback, useMemo, useState } from 'react';
+import { ActivityIndicator, Alert, BackHandler, FlatList, Keyboard, Pressable, ScrollView, TextInput, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useOtofy } from './context';
-import { matches, title, tracks, type Library } from './model';
+import { clock, matches, title, tracks } from './model';
+import * as db from './library';
 import { TrackRow } from './transport';
-import { Art, Background, Button, Heading, Icon, Label, Primary, s } from './ui';
+import { Art, Background, Button, Icon, Label, Primary, s } from './ui';
 
 type Page = 'home' | 'search' | 'library';
-type Open = (key: Library) => void;
+type Category = 'all' | 'songs' | 'artists' | 'albums' | 'lists';
+type Group = { key: string; name: string; ids: string[]; category: Category; list?: db.Playlist };
+const sortKeys = ['order','byName','byDate','byTime'] as const;
 
-function CollectionLink({ id, open, shortcut = false }: { id: Library; open: Open; shortcut?: boolean }) {
-  const { t, prefs, colors } = useOtofy();
-  const count = id === 'liked' || id === 'history' ? prefs[id].length : tracks.length;
-  return <Pressable onPress={() => open(id)} testID={'collection-' + id} accessibilityRole="button"
-    style={({ pressed }) => [s.row, { gap: 14, minHeight: shortcut ? 60 : 72, paddingVertical: 6,
-      paddingHorizontal: 4, opacity: pressed ? .55 : 1 }]}>
-    {shortcut ? <Icon name={id === 'liked' ? 'heart-outline' : 'time-outline'} size={28} /> : <Art id={id} size={56} />}
-    <View style={s.grow}>
-      <Label weight="bold" size={18}>{t[id]}</Label>
-      <Label muted size={14}>{id === 'history' ? t.recent : t.songCount(count)}</Label>
-    </View>
-    <Icon name="chevron-forward" color={colors.muted} size={19} />
-  </Pressable>;
+function Chips<T extends string>({ data, current, change }: {
+  data: readonly T[]; current: T; change: (key: T) => void;
+}) {
+  const { colors, t } = useOtofy();
+  return <ScrollView horizontal style={{ flexGrow: 0 }} showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
+    contentContainerStyle={{ gap: 8, paddingVertical: 8 }}>
+    {data.map(key => <Pressable key={key} accessibilityRole="button" accessibilityState={{ selected: key === current }}
+      onPress={() => change(key)} style={[s.center, { paddingHorizontal: 15, minHeight: 48, borderRadius: 28,
+        backgroundColor: current === key ? colors.primary : colors.raised }]}>
+      <Label weight="bold" size={14} style={{ color: current === key ? colors.onPrimary : colors.ink }}>
+        {String(t[key as keyof typeof t])}
+      </Label>
+    </Pressable>)}
+  </ScrollView>;
 }
 
-function Home({ open }: { open: Open }) {
-  const { colors, t, status, ready, toggle, select, setMenu } = useOtofy();
-  const { width, fontScale } = useWindowDimensions();
-  const available = Math.min(width, 620) - 32;
-  const narrow = available / fontScale < 308;
-  const size = Math.floor((available - 12) / 2);
-  return <>
-    <View style={[styles.hero, { flexDirection: narrow ? 'column-reverse' : 'row',
-      backgroundColor: colors.dark ? '#101012' : '#fffffff2', borderColor: colors.border,
-      backgroundImage: colors.dark ? 'linear-gradient(135deg, #121214, #0a0a0c, #050507)' : undefined }]}>
-      <View style={{ flex: narrow ? undefined : 1, gap: 9, alignItems: narrow ? 'center' : 'flex-start' }}>
-        <Label weight="heavy" size={27}>{t.wave}</Label>
-        <Label muted size={14}>{t.waveText}</Label>
-        <Primary label={status?.playing ? t.pause : t.listen} testID="wave-play"
-          icon={status?.playing ? 'pause' : 'play'} disabled={!ready} press={toggle} />
-        <Pressable accessibilityRole="button" onPress={() => setMenu('queue')} style={[s.row, { gap: 6, minHeight: 48 }]}>
-          <Icon name="options-outline" size={18} />
-          <Label size={13} style={{ flexShrink: 1 }}>{t.pick}</Label>
-        </Pressable>
+function Filter({ value, change }: { value: string; change: (q: string) => void }) {
+  const { colors, t } = useOtofy();
+  return <View style={[s.row, { borderRadius: 16, backgroundColor: colors.raised, paddingLeft: 14, gap: 10 }]}>
+    <Icon name="search" color={colors.muted} />
+    <TextInput testID="filter" style={[s.grow, { minHeight: 52, fontSize: 16, color: colors.ink }]}
+      placeholder={t.placeholder} placeholderTextColor={colors.muted} value={value} onChangeText={change} />
+    {!!value && <Button name="close" label={t.reset} press={() => change('')} />}
+  </View>;
+}
+
+function Import() {
+  const { t, busy, pick, colors } = useOtofy();
+  return busy ? <ActivityIndicator color={colors.ink} /> :
+    <Primary label={t.files} testID="import" icon="folder-open-outline" press={pick} />;
+}
+
+function Welcome() {
+  const { prefs, setPrefs, t, colors } = useOtofy();
+  return <SafeAreaView style={s.grow}>
+    <ScrollView contentContainerStyle={[s.content, { flexGrow: 1, justifyContent: 'center', gap: 16 }]}>
+      <Label size={32} weight="heavy">otofy</Label>
+      <Art id="wave" size={156} />
+      <Label size={26} weight="heavy">{t.welcome}</Label>
+      <Label muted>{t.intro}</Label>
+      <View style={s.row}>
+        {(['ru','en'] as const).map(language => <Pressable key={language} accessibilityRole="button"
+          style={[s.center, { minHeight: 48, paddingHorizontal: 14, borderRadius: 24,
+            backgroundColor: prefs.language === language ? colors.raised : undefined }]}
+          onPress={() => setPrefs(p => ({ ...p, language }))}>
+          <Label>{language === 'ru' ? 'Русский' : 'English'}</Label></Pressable>)}
       </View>
-      <Pressable accessibilityRole="button" accessibilityLabel={t.wave} onPress={() => open('wave')}>
-        <Art id="wave" size={Math.min(222, Math.floor(available * (narrow ? .65 : .45)))} />
+      <Chips data={['system','dark','light'] as const} current={prefs.theme}
+        change={theme => setPrefs(p => ({ ...p, theme }))} />
+      <Import />
+      <Pressable testID="skip" accessibilityRole="button" style={[s.center, { minHeight: 52 }]}
+        onPress={() => setPrefs(p => ({ ...p, welcome: false }))}><Label>{t.skip}</Label></Pressable>
+    </ScrollView>
+  </SafeAreaView>;
+}
+
+function GroupRow({ group, open }: { group: Group; open: (key: string) => void }) {
+  const { t, mutate } = useOtofy();
+  const list = group.list;
+  return <View style={s.row}>
+    <Pressable accessibilityRole="button" onPress={() => open(group.key)} testID={'collection-' + group.key}
+      style={[s.row, s.grow, { gap: 14, minHeight: 74 }]}>
+      <Art id={group.key} ids={group.ids} size={54} />
+      <View style={s.grow}>
+        <Label weight="bold" size={17} numberOfLines={2}>{group.name}</Label>
+        <Label muted size={14}>{t.songCount(group.ids.length)}</Label>
+      </View>
+      {!list && <Icon name="chevron-forward" size={18} />}
+    </Pressable>
+    {list && <Button name={list.pinned ? 'pin' : 'pin-outline'} label={list.pinned ? t.unpin : t.pin}
+      press={() => mutate(() => db.pin(list.id))} />}
+  </View>;
+}
+
+function Home({ open, groups }: { open: (key: string) => void; groups: Group[] }) {
+  const { t, colors, songs, status, ready, edit, toggle, setMenu, pick } = useOtofy();
+  const size = Math.floor((Math.min(useWindowDimensions().width, 620) - 32) * .48);
+  const current = status && songs[status.id];
+  const local = Object.values(songs).filter(song => song.added);
+  return <>
+    <View style={{ backgroundColor: colors.panel, borderRadius: 20, padding: 14, borderWidth: 1,
+      borderColor: colors.border, gap: 14, marginBottom: 14 }}>
+      <View style={[s.row, { gap: 12 }]}>
+        <View style={[s.grow, { gap: 8 }]}>
+          <Label weight="heavy" size={24}>{local.length ? t.resume : t.wave}</Label>
+          <Label muted numberOfLines={2}>{current?.title} · {current?.artist || t.unknown}</Label>
+          <Primary label={status?.playing ? t.pause : t.listen} testID="wave-play" disabled={!ready}
+            icon={status?.playing ? 'pause' : 'play'} press={toggle} />
+        </View>
+        <Art id={local.length && current ? current.id : 'wave'} size={124} />
+      </View>
+      <Pressable style={[s.row, { gap: 10, minHeight: 48 }]} accessibilityRole="button" onPress={() => setMenu('queue')}>
+        <Icon name="list" /><Label>{t.queue}</Label>
       </Pressable>
     </View>
-    <CollectionLink shortcut id="liked" open={open} />
-    <CollectionLink shortcut id="history" open={open} />
-    <Heading>{t.forYou}</Heading>
+    {!local.length && <Import />}
+    {groups.filter(g => ['liked','history'].includes(g.key)).map(g => <GroupRow key={g.key} group={g} open={open} />)}
+    {!!local.length && <GroupRow group={groups.find(g => g.key === 'songs')!} open={open} />}
+    <View style={[s.space, { marginVertical: 12 }]}>
+      <Label size={23} weight="heavy">{t.forYou}</Label>
+      <Button name="add" label={t.files} press={pick} />
+    </View>
     <View style={[s.space, { alignItems: 'flex-start' }]}>
-      {tracks.map(id => <Pressable key={id} disabled={!ready} onPress={() => select(id)}
-        testID={'track-' + id} accessibilityRole="button" accessibilityLabel={'0' + (tracks.indexOf(id) + 1) + ', ' + title[id]}
-        onLongPress={() => setMenu(id)} style={({ pressed }) => ({ width: size, opacity: pressed ? .65 : 1 })}>
+      {tracks.map((id, i) => <Pressable key={id} disabled={!ready} onPress={() => edit('set', i, [...tracks])}
+        testID={'track-' + id} accessibilityRole="button" accessibilityLabel={'0' + (i + 1) + ', ' + title[id]}
+        onLongPress={() => setMenu(id)} style={{ width: '48%' }}>
         <Art id={id} size={size} />
-        <Label weight="bold" size={17} style={{ marginTop: 6 }}>{title[id]}</Label>
-        <Label muted size={14}>Otofy · 0:16</Label>
+        <Label weight="bold" size={17}>{title[id]}</Label>
       </Pressable>)}
     </View>
-    <Heading>{t.genres}</Heading>
-    <CollectionLink id="genre" open={open} />
   </>;
 }
 
-function Catalog({ open, page }: { open: Open; page: Page }) {
-  const { colors, t } = useOtofy();
+function Catalog({ page, groups, open, group, back }: {
+  page: Page; groups: Group[]; open: (key: string) => void; group?: Group; back: () => void;
+}) {
+  const { t, colors, songs, search, setMenu, mutate, edit, clearHistory, ready } = useOtofy();
   const [query, setQuery] = useState('');
-  const filters = ['all', 'songs', 'lists', 'artists', 'albums'] as const;
-  const [filter, setFilter] = useState<typeof filters[number]>('all');
-  const groups = [
-    { id: 'liked', type: 'lists' }, { id: 'history', type: 'lists' },
-    { id: 'wave', type: 'lists' }, { id: 'artist', type: 'artists' }, { id: 'album', type: 'albums' },
-  ] as const;
-  const found = tracks.filter(id => (filter === 'all' || filter === 'songs') && matches(query, title[id], 'Otofy'));
-  const collections = groups.filter(g => (filter === 'all' || filter === g.type) && matches(query, t[g.id]));
-  const songs = found.length > 0 && <View>
-    <Heading>{t.songs}</Heading>
-    {found.map(id => <TrackRow key={id} id={id} />)}
-  </View>;
-  return <>
-    <View style={[s.row, styles.input, { backgroundColor: colors.panel, borderColor: colors.border }]}>
-      <Icon name="search" color={colors.muted} />
-      <TextInput testID="query" style={[s.grow, { color: colors.ink, fontSize: 16, minHeight: 50 }]}
-        value={query} onChangeText={setQuery} placeholder={t.placeholder} accessibilityLabel={t.placeholder}
-        placeholderTextColor={colors.muted} autoCorrect={false} returnKeyType="search" />
-      {!!query && <Button name="close-circle" label={t.reset} press={() => setQuery('')} />}
-    </View>
-    <ScrollView horizontal keyboardShouldPersistTaps="handled" showsHorizontalScrollIndicator={false}
-      contentContainerStyle={{ gap: 8, paddingVertical: 8 }}>
-      {filters.map(key => <Pressable key={key} accessibilityRole="button" accessibilityState={{ selected: key === filter }}
-        onPress={() => setFilter(key)} style={s.center}>
-        <View style={[styles.chip, { backgroundColor: key === filter ? colors.ink : colors.raised, borderColor: colors.border }]}>
-          <Label size={14} weight="bold" style={{ color: key === filter ? colors.onPrimary : colors.ink }}>{t[key]}</Label>
-        </View>
-      </Pressable>)}
-    </ScrollView>
-    {page === 'search' && songs}
-    {collections.length > 0 && <Heading>{t.highlights}</Heading>}
-    {collections.map(({ id }) => <CollectionLink key={id} id={id} open={open} />)}
-    {page === 'library' && songs}
-    {!found.length && !collections.length && <View style={styles.empty}>
-      <Icon name="search" size={42} />
-      <Heading>{t.noResults}</Heading>
-      <Label muted style={styles.centerText}>{t.tryAgain}</Label>
-      <Primary icon="close" label={t.reset} press={() => { setQuery(''); setFilter('all'); }} />
-    </View>}
-  </>;
-}
-
-function Detail({ id, back }: { id: Library; back: () => void }) {
-  const { prefs, setPrefs, t, select, ready } = useOtofy();
-  const { width } = useWindowDimensions();
-  const ids = id === 'liked' || id === 'history' ? prefs[id] : tracks;
-  const clear = () => Alert.alert(t.confirm, undefined, [
-    { text: t.cancel, style: 'cancel' },
-    { text: t.reset, style: 'destructive', onPress: () => setPrefs(p => ({ ...p, history: [] })) },
-  ]);
-  return <View style={StyleSheet.absoluteFill}>
-    <Background />
-    <ScrollView contentContainerStyle={s.content}>
-      <View style={s.space}>
-        <Button label={t.back} name="arrow-back" press={back} />
-        {id === 'history' && ids.length > 0 && <Button label={t.clearHistory} name="trash-outline" press={clear} />}
-      </View>
-      <View style={[s.center, { gap: 12, marginBottom: 16 }]}>
-        <Art id={id} size={Math.min(230, Math.round(width * .55))} />
-        <Label size={30} weight="heavy" style={styles.centerText}>{t[id]}</Label>
-        {ids.length ? <>
-          <Label muted style={styles.centerText}>{id === 'wave' ? t.waveInfo : t.songCount(ids.length)}</Label>
-          <Primary label={t.play} press={() => select(ids[0])} disabled={!ready} />
-        </> : <>
-          <Label weight="bold">{id === 'liked' ? t.noLikes : t.emptyHistory}</Label>
-          <Label muted style={styles.centerText}>{id === 'liked' ? t.addHint : t.historyHint}</Label>
-          <Primary icon="search" label={t.goSearch} press={() => { back(); router.navigate('/search'); }} />
+  const [filter, setFilter] = useState<Category>('all');
+  const [sort, setSort] = useState<typeof sortKeys[number]>('order');
+  const [selection, select] = useState<number[] | null>(null);
+  const [undo, setUndo] = useState<db.ListItem[] | null>(null);
+  const list = group?.list;
+  const rows = useMemo(() => {
+    const found = query.trim() ? new Set(search(query)) : null;
+    const ids = group?.ids ?? groups.find(g => g.key === 'songs')!.ids;
+    const entries = ids.map((id, i) => ({ id, i }));
+    const filtered = found ? entries.filter(e => found.has(e.id)) : entries;
+    if (sort === 'byName') filtered.sort((a,b) => songs[a.id].title.localeCompare(songs[b.id].title));
+    if (sort === 'byDate') filtered.sort((a,b) => (list?.items[b.i].addedAt ?? songs[b.id].added)
+      - (list?.items[a.i].addedAt ?? songs[a.id].added));
+    if (sort === 'byTime') filtered.sort((a,b) => songs[a.id].duration - songs[b.id].duration);
+    return filtered;
+  }, [group, groups, query, sort, search, songs, list]);
+  const ids = rows.map(r => r.id);
+  const matchesGroups = group ? [] : groups.filter(g =>
+    (filter === 'all' || filter === g.category) && matches(query, g.name));
+  if (sort === 'byName') matchesGroups.sort((a,b) => a.name.localeCompare(b.name));
+  const include = group || filter === 'songs' || (filter === 'all' && (page === 'search' || !!query));
+  type Row = Group | { id: string; i: number; index: number };
+  const data: Row[] = include ? rows.map((r,index) => ({ ...r, index })) : [];
+  if (query || page === 'search') data.push(...matchesGroups);
+  else data.unshift(...matchesGroups);
+  const selected = rows.filter(r => selection?.includes(r.i));
+  function update(items: db.ListItem[], remember = false) {
+    if (list && mutate(() => db.updateList(list.id, items))) {
+      setUndo(remember ? list.items : null);
+      select(null);
+    }
+  }
+  function move(i: number, step: number) {
+    if (!list) return;
+    const items = [...list.items];
+    items.splice(i + step, 0, ...items.splice(i, 1));
+    update(items);
+  }
+  function confirm(text: string, operation: () => void) {
+    Alert.alert(text, undefined, [{ text: t.cancel }, { text: t.delete, style: 'destructive', onPress: operation }]);
+  }
+  return <FlatList keyboardShouldPersistTaps="handled" contentContainerStyle={s.content} data={data}
+    keyExtractor={item => 'key' in item ? item.key : item.id + '-' + item.i}
+    ListHeaderComponent={<>
+      <View style={[s.row, { minHeight: 66, paddingRight: __DEV__ ? 44 : 0 }]}>
+        {group && <Button name="arrow-back" label={t.back} press={back} />}
+        <Label weight="heavy" size={group ? 23 : 29} numberOfLines={2} style={s.grow}>{group?.name ?? t[page]}</Label>
+        {list && <>
+          <Button name="pencil" label={t.rename} press={() => setMenu({ ids: [], list })} />
+          <Button name="trash-outline" label={t.delete}
+            press={() => confirm(t.delete + ' «' + list.name + '»?', () => { if (mutate(() => db.remove(list.id))) back(); })} />
         </>}
+        {!group && <Button name="add-circle-outline" testID="create" label={t.create}
+          press={() => setMenu({ ids: [], create: true })} />}
+        {group?.key === 'history' && <Button name="trash-outline" label={t.clearHistory}
+          press={() => confirm(t.confirm, clearHistory)} />}
       </View>
-      {ids.map(track => <TrackRow id={track} key={track} />)}
-    </ScrollView>
-  </View>;
+      {group && <View style={[s.row, { gap: 14, marginBottom: 14 }]}>
+        <Art id={group.key} ids={group.ids} size={94} />
+        <View style={s.grow}>
+          <Label muted>{list ? t.author : t.local} · {t.songCount(group.ids.length)}</Label>
+          <Label muted>{clock(group.ids.reduce((n,id) => n + songs[id].duration, 0))}</Label>
+          <View style={s.row}>
+            <Button name="play-circle" size={40} disabled={!ready || !ids.length} label={t.play} press={() => edit('set', 0, ids)} />
+            <Button name="shuffle" disabled={!ready || !ids.length} label={t.shuffle} press={() => edit('mix', 0, ids)} />
+          </View>
+        </View>
+      </View>}
+      {!group && page === 'library' && <View style={{ marginBottom: 12 }}><Import /></View>}
+      <Filter value={query} change={q => { setQuery(q); select(null); }} />
+      {!group && <Chips data={['all','songs','lists','artists','albums'] as const} current={filter}
+        change={key => { setFilter(key); select(null); }} />}
+      <View style={s.row}>
+        <Pressable style={[s.row, { gap: 6, minHeight: 48, flex: 1 }]} accessibilityRole="button"
+          onPress={() => setSort(sortKeys[(sortKeys.indexOf(sort) + 1) % (!include ? 2 : 4)])}>
+          <Icon name="swap-vertical" size={18} /><Label muted size={14}>{t[sort]}</Label>
+        </Pressable>
+        {!!include && !!ids.length && <Button name={selection ? 'close' : 'checkbox-outline'} label={selection ? t.cancel : t.select}
+          press={() => select(selection ? null : [])} />}
+      </View>
+      {undo && <Primary label={t.undo} icon="arrow-undo" press={() => update(undo)} />}
+      {selection && <View style={[s.row, { backgroundColor: colors.raised, borderRadius: 16, paddingHorizontal: 10 }]}>
+        <Label style={s.grow}>{t.songCount(selected.length)}</Label>
+        <Button name="checkmark-done" label={t.all} press={() => select(rows.map(r => r.i))} />
+        <Button name="add-circle-outline" label={t.add} disabled={!selected.length}
+          press={() => { setMenu({ ids: selected.map(r => r.id) }); select(null); }} />
+        <Button name="list" label={t.append} disabled={!selected.length}
+          press={() => { edit('append', 0, selected.map(r => r.id)); select(null); }} />
+        {list && <Button name="trash-outline" label={t.remove} disabled={!selected.length}
+          press={() => update(list.items.filter((_,i) => !selection.includes(i)), true)} />}
+      </View>}
+    </>}
+    ListEmptyComponent={<View style={[s.center, { paddingVertical: 36, gap: 12 }]}>
+      <Icon name="musical-notes-outline" size={36} />
+      <Label weight="bold">{query ? t.noResults : group?.key === 'liked' ? t.noLikes : t.empty}</Label>
+      <Label muted>{query ? t.tryAgain : group?.key === 'history' ? t.historyHint : t.goSearch}</Label>
+    </View>}
+    renderItem={({ item }) => {
+      if ('key' in item) return <GroupRow group={item} open={open} />;
+      const { id, i, index } = item;
+      return <TrackRow id={id} play={() => edit('set', index, ids)} checked={selection?.includes(i)}
+        choose={() => select(prev => prev?.includes(i) ? prev.filter(n => n !== i) : [...prev ?? [], i])}
+        controls={list && !selection ? <>
+          {!query && sort === 'order' && <>
+            <Button name="arrow-up" label={t.up} disabled={!i} press={() => move(i,-1)} />
+            <Button name="arrow-down" label={t.down} disabled={i === list.items.length - 1} press={() => move(i,1)} />
+          </>}
+          <Button name="ellipsis-horizontal" label={t.more} press={() => setMenu(id)} />
+        </> : undefined} />;
+    }} />;
 }
 
 export function Browse({ page }: { page: Page }) {
-  const [collection, setCollection] = useState<Library | null>(null);
-  const { t } = useOtofy();
+  const { songs, lists, liked, history, t, prefs, colors } = useOtofy();
+  const [key, setKey] = useState('');
+  const groups = useMemo(() => {
+    const all = Object.keys(songs);
+    const result: Group[] = [
+      { key: 'songs', name: t.songs, ids: all, category: 'all' },
+      { key: 'liked', name: t.liked, ids: liked, category: 'lists' },
+      { key: 'downloads', name: t.downloads, ids: [], category: 'lists' },
+      { key: 'history', name: t.history, ids: history, category: 'lists' },
+    ];
+    for (const list of lists) {
+      const row: Group = { key: 'p' + list.id, name: list.name, ids: list.items.map(i => i.trackId), category: 'lists', list };
+      if (list.pinned) result.unshift(row); else result.push(row);
+    }
+    for (const field of ['artist','album'] as const) {
+      const grouped = new Map<string,string[]>();
+      for (const song of Object.values(songs)) {
+        const name = song[field];
+        if (!name) continue;
+        if (!grouped.has(name)) grouped.set(name, []);
+        grouped.get(name)!.push(song.id);
+      }
+      for (const [name, ids] of grouped) result.push({ key: field === 'album' && name === t.album ? 'album' : field + ':' + name,
+        name, ids, category: field === 'artist' ? 'artists' : 'albums' });
+    }
+    return result;
+  }, [songs, lists, liked, history, t]);
+  const group = groups.find(g => g.key === key);
+  const back = () => setKey('');
   useFocusEffect(useCallback(() => {
-    if (!collection) return;
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => { setCollection(null); return true; });
+    if (!key) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => { setKey(''); return true; });
     return () => sub.remove();
-  }, [collection]));
+  }, [key]));
+  const open = (id: string) => { Keyboard.dismiss(); setKey(id); };
   return <View style={s.grow}>
     <Background />
-    <SafeAreaView style={s.grow} edges={['top', 'left', 'right']}>
+    {prefs.welcome ? <Welcome /> : <SafeAreaView style={s.grow} edges={['top','left','right']}>
       <View style={s.grow}>
-        <ScrollView contentContainerStyle={s.content} keyboardShouldPersistTaps="handled"
-          importantForAccessibility={collection ? 'no-hide-descendants' : 'auto'}>
+        {page === 'home' ? <ScrollView contentContainerStyle={s.content}>
           <View style={[s.space, { minHeight: 66, paddingRight: __DEV__ ? 44 : 0 }]}>
-            <Label weight="heavy" size={30} style={s.grow}>{page === 'home' ? 'otofy' : t[page]}</Label>
+            <Label weight="heavy" size={30}>otofy</Label>
             <Button name="settings-outline" label={t.settings} testID="settings" press={() => router.navigate('/settings')} />
           </View>
-          {page === 'home' ? <Home open={setCollection} /> :
-            <Catalog page={page} open={id => { Keyboard.dismiss(); setCollection(id); }} />}
-        </ScrollView>
-        {collection && <Detail id={collection} back={() => setCollection(null)} />}
+          <Home open={open} groups={groups} />
+        </ScrollView> : <Catalog page={page} open={open} groups={groups} back={back} />}
+        {group && <View style={{ position: 'absolute', inset: 0, backgroundColor: colors.bg }}>
+          <Catalog key={key} page={page} open={open} groups={groups} group={group} back={back} />
+        </View>}
       </View>
-    </SafeAreaView>
+    </SafeAreaView>}
   </View>;
 }
-
-const styles = StyleSheet.create({
-  hero: { borderWidth: 1, borderRadius: 16, padding: 12, alignItems: 'center', gap: 10, marginBottom: 12 },
-  input: { paddingLeft: 14, gap: 10, borderWidth: 1, borderRadius: 18 },
-  chip: { borderWidth: 1, borderRadius: 24, paddingVertical: 10, paddingHorizontal: 15, minHeight: 48, justifyContent: 'center' },
-  empty: { alignItems: 'center', gap: 14, paddingVertical: 48, paddingHorizontal: 16 },
-  centerText: { textAlign: 'center' },
-});

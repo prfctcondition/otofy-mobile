@@ -1,0 +1,88 @@
+import { File, Paths } from 'expo-file-system';
+import { openDatabaseSync } from 'expo-sqlite';
+import player, { type Song } from '../modules/otofy-player';
+import { profileFrom, tracks, title } from './model';
+import { schema, trimHistory, recentHistory } from './schema';
+
+export type ListItem = { id: number; trackId: string; addedAt: number };
+export type Playlist = { id: number; name: string; pinned: number; items: ListItem[] };
+export type Settings = { language: 'ru' | 'en'; theme: 'system' | 'dark' | 'light'; reducedMotion: boolean; welcome: boolean };
+const db = openDatabaseSync('otofy.db');
+const run = (sql: string, ...args: (string | number)[]) => db.runSync(sql, ...args);
+
+export function insertSong(song: Song, source = 'file') {
+  return run('INSERT OR IGNORE INTO tracks VALUES (?,?,?,?,?,?,?,?,?,?,?)', song.id, source, song.id,
+    song.title, song.artist, song.album, song.duration, song.bytes, song.uri, song.cover, song.added).changes;
+}
+export function saveSettings(p: Settings) {
+  run('INSERT OR REPLACE INTO settings VALUES (1,?)', JSON.stringify(p));
+}
+export function initialize(): Settings {
+  db.execSync('PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;');
+  if (db.getFirstSync<{ user_version: number }>('PRAGMA user_version')?.user_version === 0) {
+    const file = new File(Paths.document, 'mosaic-v1.json');
+    let legacy: unknown;
+    try { if (file.exists) legacy = JSON.parse(file.textSync()); } catch { /* Leave original file untouched. */ }
+    const p = profileFrom(legacy);
+    db.withTransactionSync(() => {
+      db.execSync(schema);
+      tracks.forEach(id => insertSong({ id, title: title[id], artist: 'Otofy', album: 'Dawn & Dusk',
+        duration: 16000, bytes: 0, uri: 'asset:///' + id + '.wav', cover: '', added: 0 }, 'demo'));
+      saveSettings({ language: p.language, reducedMotion: p.reducedMotion, theme: p.theme, welcome: !legacy });
+      p.liked.forEach((id, i) => run('INSERT INTO likes VALUES (?,?)', id, -i));
+      p.history.forEach((id, i) => run('INSERT INTO history VALUES (?,?,?)', id, id, -i));
+    });
+  }
+  return JSON.parse(db.getFirstSync<{value: string}>('SELECT value FROM settings WHERE id=1')!.value);
+}
+
+export const catalog = () => Object.fromEntries(db.getAllSync<Song>(
+  'SELECT * FROM tracks ORDER BY added DESC,rowid').map(song => [song.id, song] as const));
+export function lists() {
+  const values = db.getAllSync<Playlist>('SELECT * FROM playlists ORDER BY pinned DESC,id DESC');
+  const map = new Map(values.map(p => { p.items = []; return [p.id, p]; }));
+  for (const item of db.getAllSync<ListItem & { playlistId: number }>(
+    'SELECT * FROM entries ORDER BY playlistId,position')) map.get(item.playlistId)?.items.push(item);
+  return values;
+}
+export function add(ids: string[], name: string, playlist?: number) {
+  db.withTransactionSync(() => {
+    const id = playlist ?? run('INSERT INTO playlists(name) VALUES (?)', name.trim()).lastInsertRowId;
+    let pos = db.getFirstSync<{pos: number}>(
+      'SELECT COALESCE(MAX(position),-1)+1 AS pos FROM entries WHERE playlistId=?', id)!.pos;
+    const statement = db.prepareSync('INSERT INTO entries(playlistId,trackId,position,addedAt) VALUES (?,?,?,?)');
+    try { for (const track of ids) statement.executeSync(id, track, pos++, Date.now()); }
+    finally { statement.finalizeSync(); }
+  });
+}
+export function updateList(id: number, items: ListItem[]) {
+  db.withTransactionSync(() => {
+    run('DELETE FROM entries WHERE playlistId=?', id);
+    const statement = db.prepareSync('INSERT INTO entries VALUES (?,?,?,?,?)');
+    try { items.forEach((item, i) => statement.executeSync(item.id, id, item.trackId, i, item.addedAt)); }
+    finally { statement.finalizeSync(); }
+  });
+}
+export const rename = (id: number, name: string) => run('UPDATE playlists SET name=? WHERE id=?', name.trim(), id);
+export const pin = (id: number) => run('UPDATE playlists SET pinned=1-pinned WHERE id=?', id);
+export const remove = (id: number) => run('DELETE FROM playlists WHERE id=?', id);
+const ids = (sql: string) => db.getAllSync<{trackId: string}>(sql).map(row => row.trackId);
+export const likes = () => ids('SELECT trackId FROM likes ORDER BY added DESC');
+export function toggleLike(id: string) {
+  db.withTransactionSync(() => {
+    if (!run('DELETE FROM likes WHERE trackId=?', id).changes) run('INSERT INTO likes VALUES (?,?)', id, Date.now());
+  });
+}
+export const history = () => ids(recentHistory);
+export const clear = () => run('DELETE FROM history');
+
+// Acknowledge only committed events. Replaying a batch after process death is idempotent.
+export async function collect() {
+  const batch: {key: string; id: string; time: number}[] = JSON.parse(await player.history());
+  if (!batch.length) return;
+  db.withTransactionSync(() => {
+    batch.forEach(e => run('INSERT OR IGNORE INTO history VALUES (?,?,?)', e.key, e.id, e.time));
+    run(trimHistory);
+  });
+  await player.acknowledge(batch[batch.length - 1].key);
+}

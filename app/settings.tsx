@@ -4,10 +4,10 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Issue } from '../src/transport';
 import { useOtofy } from '../src/context';
 import { themes } from '../src/model';
-import { Background, Button, Heading, Icon, Label, s } from '../src/ui';
+import { Background, Button, Heading, Icon, Primary, Label, s } from '../src/ui';
 
 export default function Settings() {
-  const { t, prefs, setPrefs, colors } = useOtofy();
+  const { t, prefs, setPrefs, colors, songs, pick, busy } = useOtofy();
   const panel = { backgroundColor: colors.panel, borderRadius: 16, padding: 8 };
   return <View style={s.grow}>
     <Background />
@@ -48,7 +48,10 @@ export default function Settings() {
           <Switch accessibilityLabel={t.motion} value={prefs.reducedMotion}
             onValueChange={reducedMotion => setPrefs(p => ({ ...p, reducedMotion }))} />
         </View>
-        <Label muted size={13}>{t.release} · 0.2.0</Label>
+        <Heading>{t.space}</Heading>
+        <Label muted style={{ marginBottom: 16 }}>{t.songCount(Object.keys(songs).length)} · {(Object.values(songs).reduce((n, item) => n + item.bytes, 0) / 1048576).toFixed(1)} MB</Label>
+        <Primary label={t.files} icon="folder-open-outline" press={pick} disabled={busy} />
+        <Label muted style={{ marginTop: 16 }} size={13}>{t.release} · 0.2.0</Label>
       </ScrollView>
     </SafeAreaView>
   </View>;

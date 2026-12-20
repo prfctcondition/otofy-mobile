@@ -7,7 +7,7 @@ import { Mini } from '../../src/transport';
 import { Icon, Label, s } from '../../src/ui';
 
 export default function Navigation() {
-  const { colors, t } = useOtofy();
+  const { colors, t, prefs } = useOtofy();
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
   const [keyboardY, setKeyboardY] = useState<number>();
@@ -22,7 +22,7 @@ export default function Navigation() {
     { name: 'library', title: t.library, icon: 'library', outline: 'library-outline' },
   ] as const;
   return <Tabs backBehavior="history" screenOptions={{ headerShown: false }}
-    tabBar={({ state, emitter, navigateToTab }) => (
+    tabBar={({ state, emitter, navigateToTab }) => prefs.welcome ? null : (
       <View style={{ paddingBottom: keyboardY ? Math.max(0, height - keyboardY) : insets.bottom, backgroundColor: colors.bg, paddingTop: 6 }}>
         <Mini />
         {!keyboardY && <View style={s.row}>

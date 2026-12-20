@@ -2,25 +2,44 @@ package com.otofy.player
 
 import android.os.Handler
 import android.os.Looper
-import androidx.media3.common.AudioAttributes
-import androidx.media3.common.C
-import androidx.media3.common.MediaItem
-import androidx.media3.common.MediaMetadata
-import androidx.media3.common.Player
+import androidx.media3.common.*
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
 
 @UnstableApi
 class PlaybackService : MediaSessionService() {
+    companion object {
+        internal var active: PlaybackService? = null
+            private set
+    }
     private lateinit var session: MediaSession
+    private val player get() = session.player
     private val handler = Handler(Looper.getMainLooper())
     private val prefs by lazy { getSharedPreferences("demo_queue_v1", MODE_PRIVATE) }
+    private val order = QueueOrder()
+    private var serial = 0
+    private var lastPlayed = -1
+    private var editing = false
+    private val events by lazy {
+        runCatching { JSONArray(prefs.getString("history", "[]")) }.getOrDefault(JSONArray())
+    }
+    private data class Entry(val key: Int, val id: String, val title: String, val artist: String, val duration: Long) {
+        fun json() = JSONArray(listOf(key, id, title, artist, duration))
+    }
+    private var rows = listOf<Entry>()
+    private fun media(row: Entry) = MediaItem.Builder().setMediaId(row.key.toString())
+        .setUri(LocalAudio.uri(this, row.id))
+        .setMediaMetadata(MediaMetadata.Builder().setTitle(row.title).setArtist(row.artist)
+            .setIsPlayable(true).build()).build()
 
     private val checkpoint = object : Runnable {
         override fun run() {
-            if (session.player.isPlaying) {
+            if (player.isPlaying) {
                 save()
                 handler.postDelayed(this, 5000)
             }
@@ -29,56 +48,181 @@ class PlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
-        val player = ExoPlayer.Builder(this)
+        val engine = ExoPlayer.Builder(this)
             .setAudioAttributes(AudioAttributes.DEFAULT, true)
-            .setHandleAudioBecomingNoisy(true)
-            .setWakeMode(C.WAKE_MODE_LOCAL)
-            .build()
-        session = MediaSession.Builder(this, player).build()
-        val queue = DemoQueue.tracks.map { track ->
-            MediaItem.Builder()
-                .setMediaId(track.id)
-                .setUri("asset:///" + track.id + ".wav")
-                .setMediaMetadata(MediaMetadata.Builder()
-                    .setTitle(track.title)
-                    .setArtist("Otofy")
-                    .setIsPlayable(true)
-                    .build())
-                .build()
+            .setHandleAudioBecomingNoisy(true).setWakeMode(C.WAKE_MODE_LOCAL).build()
+        session = MediaSession.Builder(this, engine).build()
+        runCatching {
+            val data = JSONObject(requireNotNull(prefs.getString("queue", null)))
+            val list = data.getJSONArray("rows")
+            rows = List(list.length()) { i ->
+                val r = list.getJSONArray(i)
+                Entry(r.getInt(0), r.getString(1), r.getString(2), r.getString(3), r.getLong(4))
+            }
+            val keys = rows.map { it.key }.toSet()
+            require(rows.isNotEmpty() && keys.size == rows.size)
+            serial = keys.max()
+            fun ints(key: String) = data.getJSONArray(key).let { a -> List(a.length()) { a.getInt(it) } }
+            order.original = ints("original")
+            order.pending = ints("pending")
+            order.shuffled = data.getBoolean("shuffle")
+            val index = rows.indexOfFirst { it.key == prefs.getInt("current", -1) }.coerceAtLeast(0)
+            player.setMediaItems(rows.map(::media), index,
+                prefs.getLong("position", 0).coerceIn(0, rows[index].duration - 1))
+            player.repeatMode = prefs.getInt("repeat", 0).coerceIn(0, 2)
+        }.onFailure {
+            rows = DemoQueue.tracks.map { Entry(++serial, it.id, it.title, "Otofy", DemoQueue.DURATION_MS) }
+            order.original = rows.map { it.key }
+            order.shuffled = false
+            order.pending = emptyList()
+            player.setMediaItems(rows.map(::media), DemoQueue.resumeIndex(prefs.getString("id", null)),
+                DemoQueue.resumePosition(prefs.getLong("position", 0)))
         }
-        // Keep a fresh process paused until the user explicitly presses Play.
-        player.setMediaItems(queue, DemoQueue.resumeIndex(prefs.getString("id", null)),
-            DemoQueue.resumePosition(prefs.getLong("position", 0)))
+        active = this
         player.addListener(object : Player.Listener {
+            override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) lastPlayed = -1
+            }
             override fun onEvents(player: Player, events: Player.Events) {
-                if (events.containsAny(Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_POSITION_DISCONTINUITY,
-                        Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_PLAYBACK_STATE_CHANGED)) {
-                    handler.removeCallbacks(checkpoint)
-                    save()
-                    if (player.isPlaying) handler.postDelayed(checkpoint, 5000)
-                }
+                if (!editing) changed()
             }
         })
     }
 
-    private fun save() {
-        val player = session.player
+    private fun changed() {
+        val row = rows.getOrNull(player.currentMediaItemIndex) ?: return
+        if (player.isPlaying && lastPlayed != row.key) {
+            lastPlayed = row.key
+            if (row.key in order.pending) order.pending = order.pending.dropWhile { it != row.key }.drop(1)
+            events.put(JSONObject().put("key", UUID.randomUUID().toString()).put("id", row.id)
+                .put("time", System.currentTimeMillis()))
+            while (events.length() > 100) events.remove(0)
+            prefs.edit().putString("history", events.toString()).apply()
+        }
+        handler.removeCallbacks(checkpoint)
+        save()
+        if (player.isPlaying) handler.postDelayed(checkpoint, 5000)
+    }
+
+    internal fun history() = events.toString()
+    internal fun acknowledge(key: String) {
+        val end = (0 until events.length()).indexOfFirst { events.getJSONObject(it).getString("key") == key }
+        if (end < 0) return
+        repeat(end + 1) { events.remove(0) }
+        prefs.edit().putString("history", events.toString()).apply()
+    }
+
+    private fun save(queue: Boolean = false) {
         val ended = player.playbackState == Player.STATE_ENDED
-        prefs.edit()
-            .putString("id", if (ended) null else player.currentMediaItem?.mediaId)
-            .putLong("position", if (ended) 0 else player.currentPosition)
-            .apply()
+        val row = rows.getOrNull(if (ended) 0 else player.currentMediaItemIndex) ?: return
+        val edit = prefs.edit().putInt("current", row.key).putString("id", row.id)
+            .putLong("position", if (ended) 0 else player.currentPosition).putInt("repeat", player.repeatMode)
+        if (queue) {
+            val array = JSONArray()
+            rows.forEach { array.put(it.json()) }
+            edit.putString("queue", JSONObject().put("rows", array).put("original", JSONArray(order.original))
+                .put("pending", JSONArray(order.pending)).put("shuffle", order.shuffled).toString())
+        }
+        edit.apply()
+    }
+
+    internal var version = 0
+    internal fun snapshot(includeQueue: Boolean): Map<String, Any?> {
+        val index = player.currentMediaItemIndex
+        val current = rows[index]
+        val data = mutableMapOf<String, Any?>("id" to current.id, "index" to index,
+            "playing" to player.isPlaying, "buffering" to (player.playbackState == Player.STATE_BUFFERING),
+            "position" to player.currentPosition, "duration" to (player.duration.takeIf { it > 0 } ?: current.duration),
+            "error" to player.playerError?.errorCodeName, "shuffle" to order.shuffled,
+            "repeat" to player.repeatMode, "pendingHistory" to (events.length() > 0))
+        if (includeQueue) data["queue"] = rows.map { mapOf("key" to it.key, "id" to it.id) }
+        return data
+    }
+
+    // Keep ExoPlayer in the exact order displayed by the UI. Reorder only
+    // upcoming items on shuffle, so media keys and preloading use this order too.
+    internal fun edit(action: String, key: Int, songs: List<Map<String, Any>>) {
+        val input = songs.map { Entry(++serial, it["id"] as String, it["title"] as String,
+            it["artist"] as String, (it["duration"] as Number).toLong()) }
+        val index = player.currentMediaItemIndex
+        val at = rows.indexOfFirst { it.key == key }
+        val keys = rows.map { it.key }
+        editing = true
+        try {
+            when (action) {
+                "set", "mix" -> {
+                    require(key in input.indices)
+                    order.original = input.map { it.key }
+                    order.pending = emptyList()
+                    order.shuffled = action == "mix"
+                    rows = if (order.shuffled) input.shuffled() else input
+                    player.setMediaItems(rows.map(::media), if (order.shuffled) 0 else key, 0)
+                    player.prepare()
+                    player.play()
+                }
+                "soon", "append" -> {
+                    val soon = action == "soon"
+                    val pos = order.insert(keys, index, soon)
+                    rows = rows.toMutableList().apply { addAll(pos, input) }
+                    val added = input.map { it.key }
+                    order.original = order.original + added
+                    if (soon) order.pending = keys.subList(index + 1, pos) + added
+                    player.addMediaItems(pos, input.map(::media))
+                }
+                "jump" -> {
+                    require(at >= 0)
+                    player.seekTo(at, 0)
+                    player.prepare()
+                    player.play()
+                }
+                "up", "down" -> {
+                    val dest = at + if (action == "up") -1 else 1
+                    require(at >= 0 && dest in rows.indices)
+                    rows = rows.toMutableList().apply { add(dest, removeAt(at)) }
+                    order.pending = emptyList()
+                    order.original = rows.map { it.key }
+                    player.moveMediaItem(at, dest)
+                }
+                "remove", "clear" -> {
+                    val start = if (action == "clear") index + 1 else at
+                    val end = if (action == "clear") rows.size else at + 1
+                    require(start >= 0 && end - start < rows.size)
+                    val removed = keys.subList(start, end).toSet()
+                    rows = rows.filterNot { it.key in removed }
+                    order.original = order.original.filterNot { it in removed }
+                    order.pending = order.pending.filterNot { it in removed }
+                    player.removeMediaItems(start, end)
+                }
+                "shuffle" -> {
+                    val byKey = rows.associateBy { it.key }
+                    rows = order.reorder(keys, index).map { byKey.getValue(it) }
+                    player.replaceMediaItems(index + 1, rows.size, rows.drop(index + 1).map(::media))
+                }
+                "repeat" -> player.repeatMode = when (player.repeatMode) {
+                    Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+                    Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+                    else -> Player.REPEAT_MODE_OFF
+                }
+                else -> error("Unknown operation")
+            }
+            version++
+            save(true)
+        } finally {
+            editing = false
+            changed()
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
         session.takeIf { controllerInfo.isTrusted || controllerInfo.packageName == packageName }
 
     override fun onDestroy() {
-        save()
+        active = null
+        save(true)
         handler.removeCallbacksAndMessages(null)
-        val player = session.player
+        val engine = player
         session.release()
-        player.release()
+        engine.release()
         super.onDestroy()
     }
 }

@@ -13,7 +13,7 @@ const key = name => shell('input', 'keyevent', 'KEYCODE_' + name);
 function session() {
   const dump = shell('dumpsys', 'media_session');
   const lines = dump.split('\n');
-  const start = lines.findIndex(line => line.includes('package=com.otofy.mobile.dev'));
+  const start = lines.findIndex(line => /package=com\.otofy\.mobile\.(dev|preview)/.test(line));
   assert.ok(start >= 0, 'No Otofy session. Open the player first.');
   return lines.slice(start, start + 24).join('\n');
 }
@@ -36,7 +36,7 @@ shell('uiautomator', 'dump', path);
 const xml = shell('cat', path);
 shell('rm', path);
 const row = xml.match(/<node [^>]*content-desc="[^"]*01[^"]*Dawn[^"]*"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);
-assert.ok(row && row[0].includes('com.otofy.mobile.dev'), 'Show the Dawn queue row in Otofy Dev');
+assert.ok(row && /com\.otofy\.mobile\.(dev|preview)/.test(row[0]), 'Show the Dawn on the home screen');
 const [x, y, right, bottom] = row.slice(1).map(Number);
 const start = () => shell('input', 'tap', String((x + right) >> 1), String((y + bottom) >> 1));
 start();

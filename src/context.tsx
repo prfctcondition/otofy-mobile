@@ -1,9 +1,11 @@
-import { File, Paths } from 'expo-file-system';
-import { createContext, useContext, useEffect, useRef, useState, type PropsWithChildren } from 'react';
-import { useColorScheme } from 'react-native';
-import player, { type Action, type PlaybackState } from '../modules/otofy-player';
+import { getDocumentAsync } from 'expo-document-picker';
+import * as db from './library';
+import { indexCatalog } from './search';
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type PropsWithChildren } from 'react';
+import { Alert, useColorScheme } from 'react-native';
+import player, { type Action, type Entry, type Edit, type PlaybackState } from '../modules/otofy-player';
 import { copy } from './copy';
-import { changeList, profileFrom, tracks, type Profile, type Track } from './model';
+
 
 const dark = {
   dark: true, bg: '#000000', ink: '#ffffff', muted: '#bdbdc2', primary: '#ffffff', onPrimary: '#000000',
@@ -14,82 +16,114 @@ const light = {
   panel: '#ffffffee', raised: '#ffffffcc', sheet: '#f8faff', border: '#ffffffee', rail: '#14234730',
 };
 
-// Small local M2 profile. Media3 keeps the actual queue and playback checkpoint.
-const file = new File(Paths.document, 'mosaic-v1.json');
-function loadProfile() {
-  try {
-    return { data: profileFrom(file.exists ? JSON.parse(file.textSync()) : {}), failed: false };
-  } catch {
-    return { data: profileFrom({}), failed: true };
-  }
-}
+type Menu = string | { ids: string[]; list?: db.Playlist; create?: boolean } | null;
 
 function useSession(fontsReady: boolean) {
-  const [initial] = useState(loadProfile);
-  const [prefs, setPrefs] = useState(initial.data);
-  const [saveError, setSaveError] = useState(initial.failed);
+  const [prefs, setPrefs] = useState(db.initialize);
+  const [songs, setSongs] = useState(db.catalog);
+  const [lists, setLists] = useState(db.lists);
+  const [liked, setLiked] = useState(db.likes);
+  const [history, setHistory] = useState(db.history);
+  const [busy, setBusy] = useState(false);
+  const [saveError, setSaveError] = useState(false);
+  const [queue, setQueue] = useState<Entry[]>([]);
+  const [menu, setMenu] = useState<Menu>(null);
+  const [failure, setFailure] = useState(false);
+  type Status = Pick<PlaybackState, 'id' | 'index' | 'playing' | 'buffering' | 'error' | 'repeat' | 'shuffle'>;
+  const [status, setStatus] = useState<Status>();
   const scheme = useColorScheme();
   const colors = (prefs.theme === 'system' ? scheme : prefs.theme) === 'light' ? light : dark;
-  const [failure, setFailure] = useState(false);
-  const [status, setStatus] = useState<Pick<PlaybackState, 'id' | 'playing' | 'buffering' | 'error'>>();
-  const observed = useRef<Track | null>(null);
-  const [menu, setMenu] = useState<Track | 'queue' | null>(null);
+  const t = copy[prefs.language];
+  const search = useMemo(() => indexCatalog(songs), [songs]);
+  const pending = useRef(Promise.resolve());
 
-  function save(data: Profile) {
+  function write(operation: () => void) {
     try {
-      file.write(JSON.stringify(data));
+      operation();
       setSaveError(false);
-    } catch { setSaveError(true); }
+      return true;
+    } catch { setSaveError(true); return false; }
   }
-  useEffect(() => {
-    if (prefs === initial.data) return;
-    const timer = setTimeout(() => save(prefs), 50);
-    return () => clearTimeout(timer);
-  }, [prefs, initial]);
+  useEffect(() => { queueMicrotask(() => write(() => db.saveSettings(prefs))); }, [prefs]);
 
   function connect() {
     player.connect().catch(() => setFailure(true));
   }
+  function collect(clear = false) {
+    pending.current = pending.current.then(async () => {
+      await db.collect();
+      if (clear) db.clear();
+      setHistory(db.history());
+    }).catch(() => setSaveError(true));
+  }
   useEffect(() => {
     let revision = -1;
     const state = player.addListener('state', next => {
-      if (next.revision <= revision || !tracks.includes(next.id)) return;
+      if (next.revision <= revision) return;
       revision = next.revision;
-      const { id, playing, buffering, error } = next;
+      if (next.queue) setQueue(next.queue);
+      const { id, index, playing, buffering, error, repeat, shuffle } = next;
       positionStore.update(next);
       setStatus(old => old?.id === id && old.playing === playing && old.error === error
-        && old.buffering === buffering ? old : { id, playing, buffering, error });
+        && old.buffering === buffering && old.index === index && old.repeat === repeat && old.shuffle === shuffle
+        ? old : { id, index, playing, buffering, error, repeat, shuffle });
       setFailure(false);
-      if (playing && observed.current !== id) {
-        observed.current = id;
-        setPrefs(p => changeList(p, 'history', id));
-      }
+      if (next.pendingHistory) collect();
     });
     const errors = player.addListener('failure', () => setFailure(true));
     connect();
     return () => { state.remove(); errors.remove(); };
   }, []);
 
+  async function pick() {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const result = await getDocumentAsync({ type: 'audio/*', multiple: true, copyToCacheDirectory: false });
+      if (result.canceled) return;
+      let added = 0, failed = 0, duplicates = 0;
+      for (const asset of result.assets) {
+        try {
+          const song = await player.importAudio(asset.uri, asset.name);
+          if (db.insertSong({ ...song, added: Date.now() })) added++;
+          else duplicates++;
+        } catch { failed++; }
+      }
+      setSongs(db.catalog());
+      setPrefs(p => ({ ...p, welcome: false }));
+      Alert.alert(t.files, [t.imported + ' · ' + added, t.skipped + ' · ' + duplicates, t.failed + ' · ' + failed].join('\n'));
+    } catch { Alert.alert(t.files, t.storage); }
+    finally { setBusy(false); }
+  }
   function send(action: Action, value = 0) {
     player.command(action, value).catch(() => setFailure(true));
   }
-  function select(id: Track) {
-    send('select', tracks.indexOf(id));
-    setMenu(null);
+  function edit(action: Edit, key = 0, ids: string[] = []) {
+    const data = ids.map(id => {
+      const { title, artist, duration } = songs[id];
+      return { id, title, artist, duration };
+    });
+    player.edit(action, key, data).catch(() => setFailure(true));
   }
   function toggle() { send(status?.playing ? 'pause' : 'play'); }
-  function like(id: Track) {
-    setPrefs(p => changeList(p, 'liked', id));
+  function like(id: string) {
+    write(() => { db.toggleLike(id); setLiked(db.likes()); });
+  }
+  function mutate(operation: () => void) {
+    return write(() => { operation(); setLists(db.lists()); });
   }
   function retry() {
-    if (saveError) save(prefs);
+    if (saveError) {
+      write(() => db.saveSettings(prefs));
+      collect();
+    }
     if (failure || !status) connect();
     else if (status.error) send('play');
   }
-  const t = copy[prefs.language];
   const message = failure ? t.failure : status?.error ? t.playbackError : saveError ? t.storage : null;
-  return { prefs, setPrefs, colors, t, fontsReady, status, message, retry, send, select, toggle, like,
-    menu, setMenu, ready: !!status && !failure };
+  return { prefs, setPrefs, colors, t, fontsReady, status, message, retry, send, edit, toggle, like,
+    menu, setMenu, ready: !!status && !failure, songs, search, busy, pick, lists, mutate, liked, history,
+    queue, clearHistory: () => collect(true) };
 }
 
 // Progress subscribers are independent of the catalog, settings and navigation.

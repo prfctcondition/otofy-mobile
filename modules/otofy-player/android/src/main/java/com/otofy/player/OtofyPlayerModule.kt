@@ -10,12 +10,14 @@ import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
+@androidx.media3.common.util.UnstableApi
 class OtofyPlayerModule : Module() {
     private val main = Handler(Looper.getMainLooper())
     private var controller: MediaController? = null
     private var generation = 0
     private var revision = 0
     private var visible = true
+    private var lastVersion = -1
     private var connecting = false
 
     private val listener = object : Player.Listener {
@@ -25,22 +27,16 @@ class OtofyPlayerModule : Module() {
 
     private fun publish() {
         main.removeCallbacks(progress)
-        val player = controller ?: return
-        if (!visible) return
-        sendEvent("state", mapOf(
-            "revision" to ++revision,
-            "id" to player.currentMediaItem?.mediaId,
-            "title" to player.mediaMetadata.title?.toString(),
-            "playing" to player.isPlaying,
-            "buffering" to (player.playbackState == Player.STATE_BUFFERING),
-            "position" to player.currentPosition,
-            "duration" to (player.duration.takeIf { it > 0L } ?: DemoQueue.DURATION_MS),
-            "error" to player.playerError?.errorCodeName
-        ))
-        if (player.isPlaying) main.postDelayed(progress, 500)
+        if (!visible || controller == null) return
+        val service = PlaybackService.active ?: return
+        val snapshot = service.snapshot(lastVersion != service.version)
+        lastVersion = service.version
+        sendEvent("state", snapshot + ("revision" to ++revision))
+        if (snapshot["playing"] == true) main.postDelayed(progress, 500)
     }
 
     private fun connect() {
+        lastVersion = -1
         if (controller != null) return publish()
         if (connecting) return
         val context = requireNotNull(appContext.reactContext).applicationContext
@@ -87,17 +83,21 @@ class OtofyPlayerModule : Module() {
                 "pause" -> player.pause()
                 "previous" -> player.seekToPrevious()
                 "next" -> player.seekToNextMediaItem()
-                "seek" -> player.seekTo(DemoQueue.resumePosition(value.toLong()))
-                "select" -> {
-                    val index = value.toInt()
-                    require(index in DemoQueue.tracks.indices)
-                    player.seekTo(index, 0)
-                    player.prepare()
-                    player.play()
-                }
+                "seek" -> player.seekTo(value.toLong().coerceAtLeast(0))
                 else -> error("Unknown command")
             }
             publish()
+        }.runOnQueue(Queues.MAIN)
+        AsyncFunction("importAudio") { source: String, name: String ->
+            LocalAudio.read(requireNotNull(appContext.reactContext), source, name)
+        }
+        AsyncFunction("edit") { action: String, key: Int, songs: List<Map<String, Any>> ->
+            checkNotNull(PlaybackService.active).edit(action, key, songs)
+            publish()
+        }.runOnQueue(Queues.MAIN)
+        AsyncFunction("history") { PlaybackService.active?.history() ?: "[]" }.runOnQueue(Queues.MAIN)
+        AsyncFunction("acknowledge") { key: String ->
+            PlaybackService.active?.acknowledge(key)
         }.runOnQueue(Queues.MAIN)
         OnActivityEntersBackground { main.post { visible = false; main.removeCallbacks(progress) } }
         OnActivityEntersForeground { main.post { visible = true; connect() } }

@@ -1,14 +1,15 @@
 import { router } from 'expo-router';
-import { useState, useSyncExternalStore } from 'react';
-import { ActivityIndicator, Modal, Pressable, ScrollView, Share, StyleSheet, View } from 'react-native';
+import { useEffect, useState, useSyncExternalStore } from 'react';
+import { ActivityIndicator, Keyboard, FlatList, useWindowDimensions, TextInput, Modal, Pressable, ScrollView, Share, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useOtofy, positionStore } from './context';
-import { clock, title, tracks, type Track } from './model';
-import { Art, Button, Icon, Label, s } from './ui';
+import * as db from './library';
+import { clock } from './model';
+import { Art, Button, type Glyph, Icon, Label, s } from './ui';
 
-export function Like({ id }: { id: Track }) {
-  const { prefs, like, t } = useOtofy();
-  const liked = prefs.liked.includes(id);
+export function Like({ id }: { id: string }) {
+  const { liked: likes, like, t } = useOtofy();
+  const liked = likes.includes(id);
   return <Button name={liked ? 'heart' : 'heart-outline'} color={liked ? '#F43F5E' : undefined}
     label={liked ? t.unlike : t.like} press={() => like(id)} />;
 }
@@ -49,17 +50,17 @@ export function Issue() {
 }
 
 export function Mini() {
-  const { colors, t, status, ready, toggle } = useOtofy();
+  const { colors, t, status, ready, toggle, songs } = useOtofy();
   return <View style={{ marginHorizontal: 10 }}>
     <Issue />
     {status ? <View style={[styles.mini, { backgroundColor: colors.raised, borderColor: colors.border }]}>
       <View style={s.row}>
-        <Pressable accessibilityRole="button" testID="mini-open" accessibilityLabel={t.show + ', ' + title[status.id]}
+        <Pressable accessibilityRole="button" testID="mini-open" accessibilityLabel={t.show + ', ' + songs[status.id]?.title}
           onPress={() => router.navigate('/player')} style={[s.grow, s.row, { gap: 10, minHeight: 50 }]}>
           <Art id={status.id} size={43} />
           <View style={s.grow}>
-            <Label weight="bold" numberOfLines={1} size={15}>{title[status.id]}</Label>
-            <Label muted numberOfLines={1} size={13}>Otofy</Label>
+            <Label weight="bold" numberOfLines={1} size={15}>{songs[status.id]?.title}</Label>
+            <Label muted numberOfLines={1} size={13}>{songs[status.id]?.artist || t.unknown}</Label>
           </View>
         </Pressable>
         <Like id={status.id} />
@@ -72,67 +73,121 @@ export function Mini() {
   </View>;
 }
 
-export function TrackRow({ id, queue = false }: { id: Track; queue?: boolean }) {
-  const { colors, status, select, setMenu, ready, t } = useOtofy();
-  const current = status?.id === id;
-  return <View style={[s.row, { borderRadius: 12, backgroundColor: current ? colors.raised : 'transparent' }]}>
-    <Pressable accessibilityRole="button" testID={'track-' + id} disabled={!ready} onPress={() => select(id)}
-      accessibilityLabel={'0' + (tracks.indexOf(id) + 1) + ', ' + title[id]}
-      onLongPress={queue ? undefined : () => setMenu(id)}
-      style={({ pressed }) => [s.row, s.grow, { minHeight: 68, padding: 8, gap: 12, opacity: pressed ? .55 : 1 }]}>
-      <Art id={id} size={48} />
+export function TrackRow({ id, play, choose, checked, active, controls }: {
+  id: string; play: () => void; choose?: () => void; checked?: boolean; active?: boolean; controls?: React.ReactNode;
+}) {
+  const { colors, status, setMenu, ready, t, songs } = useOtofy();
+  const song = songs[id];
+  if (!song) return null;
+  const current = active ?? status?.id === id;
+  return <View style={[s.row, { borderRadius: 12, backgroundColor: current || checked ? colors.raised : 'transparent' }]}>
+    <Pressable accessibilityRole="button" testID={'track-' + id} disabled={!ready}
+      onPress={checked !== undefined ? choose : play} onLongPress={choose}
+      style={({ pressed }) => [s.row, s.grow, { minHeight: 68, padding: 6, gap: 10, opacity: pressed ? .55 : 1 }]}>
+      {checked !== undefined && <Icon name={checked ? 'checkbox' : 'square-outline'} />}
+      <Art id={id} size={44} />
       <View style={s.grow}>
-        <Label weight="bold">{title[id]}</Label>
-        <Label muted size={13}>Otofy · 0:16</Label>
+        <Label weight="bold" numberOfLines={1}>{song.title}</Label>
+        <Label muted size={13} numberOfLines={1}>{song.artist || t.unknown} · {clock(song.duration)} · {t.local}</Label>
       </View>
-      {current && status.playing && <Icon name="volume-high" size={18} />}
+      {current && status?.playing && <Icon name="volume-high" size={16} />}
     </Pressable>
-    <Like id={id} />
-    {!queue && <Button name="ellipsis-horizontal" label={t.more + ', ' + title[id]} press={() => setMenu(id)} />}
+    {controls ?? (checked === undefined && <>
+      <Like id={id} />
+      <Button name="ellipsis-horizontal" label={t.more + ', ' + song.title} press={() => setMenu(id)} />
+    </>)}
   </View>;
 }
 
+function Action({ icon, text, press }: { icon: Glyph; text: string; press: () => void }) {
+  return <Pressable accessibilityRole="button" style={[s.row, styles.item]} onPress={press}>
+    <Icon name={icon} /><Label style={s.grow}>{text}</Label>
+  </Pressable>;
+}
+
+function Queue() {
+  const { queue, status, edit, t, setMenu } = useOtofy();
+  const start = status?.index ?? 0;
+  return <FlatList data={queue} keyExtractor={row => String(row.key)}
+    ListHeaderComponent={<>
+      <Action icon="add-circle-outline" text={t.saveQueue}
+        press={() => setMenu({ ids: queue.map(row => row.id), create: true })} />
+      {start < queue.length - 1 && <Action icon="trash-outline" text={t.clearNext} press={() => edit('clear')} />}
+    </>}
+    renderItem={({ item, index }) => <TrackRow id={item.id} active={index === start}
+      play={() => edit('jump', item.key)} controls={<>
+        <Button name="arrow-up" label={t.up} disabled={!index} press={() => edit('up', item.key)} />
+        <Button name="arrow-down" label={t.down} disabled={index === queue.length - 1} press={() => edit('down', item.key)} />
+        <Button name="close" label={t.remove} disabled={queue.length === 1} press={() => edit('remove', item.key)} />
+      </>} />} />;
+}
+
+function SheetBody() {
+  const { menu, setMenu, songs, edit, like, liked, lists, mutate, t, colors } = useOtofy();
+  const [name, setName] = useState(typeof menu === 'object' && menu?.list?.name || '');
+  const close = () => setMenu(null);
+  if (!menu) return null;
+  if (menu === 'queue') return <Queue />;
+  if (typeof menu === 'object') {
+    const save = (id?: number) => {
+      if (mutate(() => menu.list ? db.rename(menu.list.id, name) : db.add(menu.ids, name, id))) close();
+    };
+    return <ScrollView keyboardShouldPersistTaps="handled">
+      <View style={[s.row, { gap: 8, marginVertical: 8 }]}>
+        <TextInput testID="playlist-name" placeholder={t.playlistName} placeholderTextColor={colors.muted}
+          maxLength={100} value={name} onChangeText={setName} onSubmitEditing={() => name.trim() && save()}
+          style={[s.grow, { color: colors.ink, fontSize: 17, minHeight: 52, borderRadius: 14, padding: 12, backgroundColor: colors.raised }]} />
+        <Button testID="playlist-save" name="checkmark-circle" size={32} label={t.save} disabled={!name.trim()} press={() => save()} />
+      </View>
+      {!menu.create && !menu.list && lists.map(list =>
+        <Action key={list.id} icon="albums-outline" text={list.name} press={() => save(list.id)} />)}
+    </ScrollView>;
+  }
+  const song = songs[menu];
+  const info = [song.artist, song.album, clock(song.duration), t.local,
+    song.added && new Date(song.added).toLocaleDateString()].filter(Boolean).join(' · ');
+  const saved = liked.includes(menu);
+  return <ScrollView>
+    <View style={[s.row, { gap: 12, marginVertical: 12 }]}>
+      <Art id={menu} size={58} />
+      <Label selectable style={s.grow} muted size={14}>{info}</Label>
+    </View>
+    <Action icon="play" text={t.playNow} press={() => { edit('set', 0, [menu]); close(); }} />
+    <Action icon="play-skip-forward" text={t.soon} press={() => { edit('soon', 0, [menu]); close(); }} />
+    <Action icon="list" text={t.append} press={() => { edit('append', 0, [menu]); close(); }} />
+    <Action icon={saved ? 'heart' : 'heart-outline'} text={saved ? t.unlike : t.like} press={() => { like(menu); close(); }} />
+    <Action icon="add-circle-outline" text={t.add} press={() => setMenu({ ids: [menu] })} />
+    <Action icon="share-social-outline" text={t.share} press={() => {
+      close();
+      void Share.share({ message: song.title + ' — ' + info });
+    }} />
+  </ScrollView>;
+}
+
 export function ActionSheet() {
-  const { colors, t, menu, setMenu, prefs, like, select, ready } = useOtofy();
+  const { colors, t, menu, setMenu, prefs, songs } = useOtofy();
   const insets = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
+  const [keyboardY, setKeyboardY] = useState<number>();
+  useEffect(() => {
+    const show = Keyboard.addListener('keyboardDidShow', e => setKeyboardY(e.endCoordinates.screenY));
+    const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboardY(undefined));
+    return () => { show.remove(); hide.remove(); };
+  }, []);
   if (!menu) return null;
   const close = () => setMenu(null);
-  const liked = menu !== 'queue' && prefs.liked.includes(menu);
-  return <Modal transparent statusBarTranslucent animationType={prefs.reducedMotion ? 'none' : 'slide'}
-    onRequestClose={close}>
-    <View style={styles.overlay}>
+  const title = typeof menu === 'object' ? (menu.list ? t.rename : menu.create ? t.create : t.add)
+    : menu === 'queue' ? t.queue : songs[menu]?.title;
+  return <Modal transparent statusBarTranslucent animationType={prefs.reducedMotion ? 'none' : 'slide'} onRequestClose={close}>
+    <View style={[styles.overlay, { paddingBottom: keyboardY ? Math.max(0, height - keyboardY) : 0 }]}>
       <Pressable accessible={false} style={StyleSheet.absoluteFill} onPress={close} />
       <View style={[styles.sheet, { backgroundColor: colors.sheet, paddingBottom: 16 + insets.bottom }]}>
         <View style={[styles.handle, { backgroundColor: colors.rail }]} />
         <View style={s.space}>
-          <Label size={22} weight="heavy" style={s.grow}>{menu === 'queue' ? t.queue : title[menu]}</Label>
+          <Label size={22} numberOfLines={2} weight="heavy" style={s.grow}>{title}</Label>
           <Button name="close" label={t.close} press={close} />
         </View>
-        <ScrollView>
-          {menu === 'queue' ? tracks.map(id => <TrackRow key={id} id={id} queue />) : <>
-            <View style={[s.row, { gap: 12, marginVertical: 12 }]}>
-              <Art id={menu} size={58} />
-              <View style={s.grow}><Label weight="bold">Otofy</Label>
-                <Label muted size={14}>{t.local} · WAV · 0:16</Label></View>
-            </View>
-            <Pressable style={[s.row, styles.item]} accessibilityRole="button" disabled={!ready} onPress={() => select(menu)}>
-              <Icon name="play" /><Label style={s.grow}>{t.playNow}</Label>
-            </Pressable>
-            <Pressable style={[s.row, styles.item]} accessibilityRole="button" onPress={() => { like(menu); close(); }}>
-              <Icon name={liked ? 'heart' : 'heart-outline'} color={liked ? '#F43F5E' : colors.ink} />
-              <Label style={s.grow}>{liked ? t.unlike : t.like}</Label>
-            </Pressable>
-            <Pressable style={[s.row, styles.item]} accessibilityRole="button" onPress={() => setMenu('queue')}>
-              <Icon name="list" /><Label style={s.grow}>{t.queue}</Label>
-            </Pressable>
-            <Pressable style={[s.row, styles.item]} accessibilityRole="button" onPress={() => {
-              close();
-              void Share.share({ message: 'Otofy — ' + title[menu] });
-            }}>
-              <Icon name="share-social-outline" /><Label style={s.grow}>{t.share}</Label>
-            </Pressable>
-          </>}
-        </ScrollView>
+        <SheetBody key={typeof menu} />
       </View>
     </View>
   </Modal>;

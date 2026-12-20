@@ -1,0 +1,35 @@
+# Disposable emulator, RU, onboarding skipped. Stage Sunrise.wav and Sunset.wav in Downloads.
+appId: com.otofy.mobile.preview
+---
+- launchApp
+- tapOn:
+    id: "tab-library"
+- tapOn:
+    id: "create"
+- tapOn:
+    id: "playlist-name"
+- inputText: "Night Mix"
+- tapOn:
+    id: "playlist-save"
+- tapOn: ".*Night Mix.*"
+- tapOn: "Назад"
+- tapOn:
+    id: "tab-search"
+- tapOn:
+    id: "filter"
+- inputText: "Sunrise"
+- hideKeyboard
+- tapOn:
+    id: "track-.*"
+- tapOn:
+    id: "mini-open"
+- tapOn: "В избранное"
+- tapOn: ".*Очередь.*"
+- tapOn: "Закрыть"
+- tapOn: "Назад"
+- tapOn:
+    id: "tab-library"
+- tapOn:
+    id: "collection-liked"
+- assertVisible:
+    id: "track-.*"

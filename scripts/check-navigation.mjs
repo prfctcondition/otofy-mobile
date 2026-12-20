@@ -35,7 +35,7 @@ const home = screen();
 tap(home, 'tab-library');
 await wait(600);
 const library = screen();
-assert.match(library, /resource-id="collection-album"/);
+assert.match(library, /resource-id="collection-songs"/);
 shell('input', 'keyevent', 'KEYCODE_BACK');
 await wait(650);
 tap(home, 'track-dawn');

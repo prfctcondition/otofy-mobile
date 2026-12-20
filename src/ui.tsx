@@ -3,7 +3,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { type ComponentProps, type PropsWithChildren } from 'react';
 import { Image, Pressable, StyleSheet, Text, View, useWindowDimensions, type TextProps } from 'react-native';
 import { useOtofy } from './context';
-import type { Library, Track } from './model';
+
 
 export type Glyph = ComponentProps<typeof Ionicons>['name'];
 export function Icon({ name, color, size = 23 }: { name: Glyph; color?: string; size?: number }) {
@@ -66,14 +66,27 @@ function Tile({ cell, accent, size }: { cell: Cell; accent: string; size: number
   </View>;
 }
 
-export function Art({ id, size }: { id: Library | Track; size: number }) {
+export function Art({ id, size, ids }: { id: string; size: number; ids?: string[] }) {
+  const { songs } = useOtofy();
+  const cover = songs[id]?.cover;
+  const tiles = cells[id as keyof typeof cells];
+  const art = ids?.filter(key => songs[key]?.cover || key === 'dawn' || key === 'dusk').slice(0, 3) ?? [];
+  const palette = ['#4141d8','#a02961','#145e75','#7151a6','#215f58'];
+  const accent = palette[id.charCodeAt(0) % palette.length] ?? palette[0];
   return <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
     style={[s.center, { overflow: 'hidden', width: size, height: size, borderRadius: size < 60 ? 7 : 12,
       backgroundColor: '#142347', flexDirection: 'row', flexWrap: 'wrap', alignContent: 'center' }]}>
     {id === 'liked' || id === 'history' ?
       <Icon name={id === 'liked' ? 'heart' : 'time-outline'} color="white" size={size * .5} />
       : id === 'dawn' || id === 'dusk' ? <Tile size={size} cell={id === 'dawn' ? 0 : 1} accent="#000" />
-      : cells[id].map((cell, i) => <View key={i} style={s.tile}>
+      : cover ? <Image source={{ uri: cover }} style={StyleSheet.absoluteFill} />
+      : ids ? Array.from({ length: 4 }, (_, i) => <View key={i} style={s.tile}>
+        {art[i] ? <Art id={art[i]} size={size / 2} /> :
+          <Tile cell={i % 2 ? 'arc' : 'dots'} size={size / 2} accent={i === 3 ? '#142347' : accent} />}
+      </View>)
+      : !tiles ? <View style={[StyleSheet.absoluteFill, s.center, { backgroundColor: accent }]}>
+        <Icon name="musical-notes" color="white" size={size * .5} /></View>
+      : tiles.map((cell, i) => <View key={i} style={s.tile}>
         <Tile size={size / 2} cell={cell} accent={id === 'genre' ? '#e82872' : '#2121ff'} />
       </View>)}
   </View>;
