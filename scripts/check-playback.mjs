@@ -1,4 +1,4 @@
-// Run against an unlocked test emulator with the M1 screen already visible.
+// Run against an unlocked test emulator with the Home screen already visible.
 import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { setTimeout as wait } from 'node:timers/promises';

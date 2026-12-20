@@ -16,6 +16,6 @@
       "./plugins/demo-audio.js",
       "./plugins/windows-cmake.js"
     ],
-    "userInterfaceStyle": "dark"
+    "userInterfaceStyle": "automatic"
   }
 }
