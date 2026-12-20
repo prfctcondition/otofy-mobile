@@ -1,0 +1,20 @@
+{
+  "expo": {
+    "name": "Otofy Dev",
+    "slug": "otofy-mobile",
+    "version": "0.2.0",
+    "scheme": "otofy-dev",
+    "platforms": [
+      "android"
+    ],
+    "android": {
+      "package": "com.otofy.mobile.dev"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-dev-client",
+      "./plugins/demo-audio.js"
+    ],
+    "userInterfaceStyle": "dark"
+  }
+}
