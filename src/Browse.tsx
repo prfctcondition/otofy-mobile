@@ -1,3 +1,4 @@
+import { Online, Wave } from './OnlinePanel';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, BackHandler, FlatList, Keyboard, Pressable, ScrollView, TextInput, View, useWindowDimensions } from 'react-native';
@@ -97,7 +98,7 @@ function Home({ open, groups }: { open: (key: string) => void; groups: Group[] }
       borderColor: colors.border, gap: 14, marginBottom: 14 }}>
       <View style={[s.row, { gap: 12 }]}>
         <View style={[s.grow, { gap: 8 }]}>
-          <Label weight="heavy" size={24}>{local.length ? t.resume : t.wave}</Label>
+          <Label weight="heavy" size={24}>{t.resume}</Label>
           <Label muted numberOfLines={2}>{current?.title} · {current?.artist || t.unknown}</Label>
           <Primary label={status?.playing ? t.pause : t.listen} testID="wave-play" disabled={!ready}
             icon={status?.playing ? 'pause' : 'play'} press={toggle} />
@@ -108,6 +109,7 @@ function Home({ open, groups }: { open: (key: string) => void; groups: Group[] }
         <Icon name="list" /><Label>{t.queue}</Label>
       </Pressable>
     </View>
+    <Wave />
     {!local.length && <Import />}
     {groups.filter(g => ['liked','history'].includes(g.key)).map(g => <GroupRow key={g.key} group={g} open={open} />)}
     {!!local.length && <GroupRow group={groups.find(g => g.key === 'songs')!} open={open} />}
@@ -207,6 +209,7 @@ function Catalog({ page, groups, open, group, back }: {
       </View>}
       {!group && page === 'library' && <View style={{ marginBottom: 12 }}><Import /></View>}
       <Filter value={query} change={q => { setQuery(q); setFuzzy(false); select(null); }} />
+      {!group && page === 'search' && <Online query={query.trim()} />}
       {fuzzy && <View style={s.space}><Label muted>{t.similar}</Label>
         <Button name="close" label={t.reset} press={() => { setFuzzy(false); select(null); }} />
       </View>}
@@ -262,7 +265,7 @@ export function Browse({ page }: { page: Page }) {
     const result: Group[] = [
       { key: 'songs', name: t.songs, ids: all, category: 'all' },
       { key: 'liked', name: t.liked, ids: liked, category: 'lists' },
-      { key: 'downloads', name: t.downloads, ids: [], category: 'lists' },
+      { key: 'downloads', name: t.downloads, ids: all.filter(id => id.startsWith('LOCAL:audius-') && songs[id].audioId), category: 'lists' },
       { key: 'history', name: t.history, ids: history, category: 'lists' },
     ];
     for (const list of lists) {

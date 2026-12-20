@@ -16,7 +16,7 @@ export function insertSong(song: Song, source = 'file') {
   if (source === 'file' && db.getFirstSync('SELECT 1 FROM bindings WHERE localId=?',song.id)) return 0;
   return run(`INSERT INTO tracks VALUES (?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(id) DO UPDATE SET uri=excluded.uri,bytes=excluded.bytes,
-    cover=excluded.cover,duration=excluded.duration WHERE tracks.uri=''`, song.id, source, song.id,
+    cover=excluded.cover,duration=excluded.duration WHERE tracks.uri=''`, song.id, source, song.sourceId ?? song.id,
     song.title, song.artist, song.album, song.duration, song.bytes, song.uri, song.cover, song.added).changes;
 }
 export function saveSettings(p: Settings) {
@@ -45,7 +45,8 @@ export function initialize(): Settings {
 }
 
 export const catalog = () => Object.fromEntries(db.getAllSync<Song>(
-  'SELECT tracks.*,bindings.localId AS audioId FROM tracks LEFT JOIN bindings ON tracks.id=bindings.externalId ORDER BY added DESC,tracks.rowid').map(song => [song.id, song] as const));
+  'SELECT tracks.*,bindings.localId AS audioId FROM tracks LEFT JOIN bindings ON tracks.id=bindings.externalId ORDER BY added DESC,tracks.rowid').map(song => [song.id, !song.uri && /^LOCAL:audius-[a-zA-Z0-9]{3,24}$/.test(song.id)
+    ? { ...song, uri: 'audius://' + song.sourceId } : song] as const));
 export function lists() {
   const values = db.getAllSync<Playlist>('SELECT * FROM playlists ORDER BY pinned DESC,id DESC');
   const map = new Map(values.map(p => { p.items = []; return [p.id, p]; }));
@@ -106,4 +107,16 @@ export function exportLibrary() {
   const extras = (kind: string) => db.getAllSync<{payload: string}>(
     'SELECT payload FROM desktop WHERE kind=?', kind).map(r => JSON.parse(r.payload));
   return backup(catalog(), lists(), likes(), extras('followedArtists'), extras('savedAlbums'));
+}
+
+export function saveOnline(rows: import('./online').Hit[], ids: string[]) {
+  db.withTransactionSync(() => {
+    for (const row of rows) {
+      if (!row.id || !row.duration) continue;
+      const clean = (s:string) => s.replace(/[\x00-\x1f]/g,' ').trim().slice(0,512);
+      insertSong({id:row.id,sourceId:row.id.slice(6),title:clean(row.title) || 'Audius',artist:clean(row.artist),
+        album:'',duration:Math.round(row.duration),bytes:0,uri:'',cover:row.cover || '',added:Date.now()},'LOCAL');
+      ids.push(row.id);
+    }
+  });
 }

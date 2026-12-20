@@ -14,15 +14,22 @@ internal object LocalAudio {
 
     fun uri(context: Context, id: String): Uri {
         if (DemoQueue.tracks.any { it.id == id }) return Uri.parse("asset:///$id.wav")
+        if (Regex("LOCAL:audius-[A-Za-z0-9]{3,24}").matches(id)) {
+            val track = id.substringAfter("audius-")
+            return Uri.parse("https://api.audius.co/v1/tracks/$track/stream")
+        }
         require(hash.matches(id))
         return Uri.fromFile(File(context.filesDir, "audio/$id"))
     }
 
-    // Only the system picker provides the URI. Stream into private storage before
+    // Accept picker content or a private download staging file. Stream into private storage before
     // publishing the final filename. Re-selecting identical bytes repairs a lost file.
     fun read(context: Context, source: String, name: String): Map<String, Any> {
         val uri = Uri.parse(source)
-        require(uri.scheme == "content")
+        val download = uri.scheme == "file" && File(requireNotNull(uri.path)).canonicalFile.let {
+            it.parentFile == context.cacheDir.canonicalFile && it.name.matches(Regex("otofy-[0-9]+[.]part"))
+        }
+        require(uri.scheme == "content" || download)
         val dir = File(context.filesDir, "audio").apply { mkdirs() }
         val tmp = File.createTempFile("import", ".part", dir)
         val digest = MessageDigest.getInstance("SHA-256")

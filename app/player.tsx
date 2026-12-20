@@ -1,3 +1,5 @@
+import { Wave } from '../src/OnlinePanel';
+import { Lyrics } from '../src/Lyrics';
 import { router } from 'expo-router';
 import { ActivityIndicator, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -47,6 +49,8 @@ export default function Player() {
               {status.repeat === 1 && <Label size={11}>1</Label>}
             </Pressable>
           </View>
+          <Wave key={status.id} seed={status.id} />
+          <Lyrics key={"lyrics"+status.id} id={status.id} />
           <Pressable style={[s.row, s.center, { gap: 10, minHeight: 56 }]} accessibilityRole="button"
             onPress={() => setMenu('queue')}>
             <Icon name="list" /><Label weight="bold">{t.queue} · {status.index + 1}/{queue.length}</Label>

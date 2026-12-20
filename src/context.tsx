@@ -1,4 +1,6 @@
 import { getDocumentAsync } from 'expo-document-picker';
+import * as files from 'expo-file-system/legacy';
+import { allowed, type Hit } from './online';
 import * as db from './library';
 import { indexCatalog } from './search';
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type PropsWithChildren } from 'react';
@@ -105,18 +107,77 @@ function useSession(fontsReady: boolean) {
   function send(action: Action, value = 0) {
     player.command(action, value).catch(() => setFailure(true));
   }
-  function edit(action: Edit, key = 0, ids: string[] = []) {
+  function edit(action: Edit, key = 0, ids: string[] = [], catalog = songs) {
     if (ids.length) {
-      if (action === 'set') key = ids.slice(0, key).filter(id => songs[id]?.uri).length;
-      ids = ids.filter(id => songs[id]?.uri);
+      if (action === 'set') key = ids.slice(0, key).filter(id => catalog[id]?.uri).length;
+      ids = ids.filter(id => catalog[id]?.uri);
       if (!ids.length) { Alert.alert(t.unavailable); return; }
       if (key >= ids.length) key = 0;
     }
     const data = ids.map(id => {
-      const { title, artist, duration } = songs[id];
-      return { id, title, artist, duration, audioId: songs[id].audioId ?? id };
+      const { title, artist, duration } = catalog[id];
+      return { id, title, artist, duration, audioId: catalog[id].audioId ?? id };
     });
     player.edit(action, key, data).catch(() => setFailure(true));
+  }
+  function remember(rows: Hit[]) {
+    const ids: string[] = [];
+    db.saveOnline(rows,ids);
+    const catalog = db.catalog();
+    setSongs(catalog);
+    return { ids,catalog };
+  }
+  function playOnline(rows: Hit[], start = 0) {
+    write(() => {
+      const { ids,catalog } = remember(rows);
+      edit('set',start,ids,catalog);
+    });
+  }
+  const [job,setJob] = useState('');
+  const downloading = useRef<AbortController|null>(null);
+  const [paused,setPaused] = useState(false);
+  const gate = useRef<{wait:Promise<void>; resume:()=>void}|null>(null);
+  function resumeJob() {
+    gate.current?.resume();
+    gate.current = null;
+    setPaused(false);
+  }
+  function pauseJob() {
+    if (gate.current) return resumeJob();
+    let resume!: () => void;
+    const wait = new Promise<void>(resolve => { resume = resolve; });
+    gate.current = { wait,resume };
+    setPaused(true);
+  }
+  function cancelJob() { downloading.current?.abort(); resumeJob(); }
+  async function download(rows:Hit[]) {
+    if (downloading.current) return;
+    const c = downloading.current = new AbortController();
+    let failed = 0;
+    try {
+      for (const [i,row] of rows.entries()) {
+        if (gate.current) await gate.current.wait;
+        if (c.signal.aborted) break;
+        setJob(t.downloads+' · '+(i+1)+'/'+rows.length);
+        const file = files.cacheDirectory+'otofy-'+Date.now()+'.part';
+        try {
+          const url = await allowed(row.id!,c.signal);
+          if (c.signal.aborted) break;
+          const task = files.createDownloadResumable(url,file);
+          const stop = () => { task.cancelAsync().catch(() => {}); };
+          c.signal.addEventListener('abort',stop);
+          const result = await task.downloadAsync().finally(() => c.signal.removeEventListener('abort',stop));
+          if (c.signal.aborted) break;
+          if (!result || result.status !== 200) throw Error();
+          const local = await player.importAudio(file,row.title);
+          remember([row]);
+          db.link(row.id!,local);
+          refresh();
+        } catch { if (!c.signal.aborted) failed++; }
+        finally { await files.deleteAsync(file,{idempotent:true}).catch(() => {}); }
+      }
+      if (failed) Alert.alert(t.downloads,t.failed+' · '+failed);
+    } finally { downloading.current = null; resumeJob(); setJob(''); }
   }
   function toggle() { send(status?.playing ? 'pause' : 'play'); }
   function like(id: string) {
@@ -134,7 +195,7 @@ function useSession(fontsReady: boolean) {
     else if (status.error) send('play');
   }
   const message = failure ? t.failure : status?.error ? t.playbackError : saveError ? t.storage : null;
-  return { prefs, setPrefs, colors, t, fontsReady, status, message, retry, send, edit, toggle, like,
+  return { playOnline, download, job, paused, pauseJob, cancelJob, prefs, setPrefs, colors, t, fontsReady, status, message, retry, send, edit, toggle, like,
     menu, setMenu, ready: !!status && !failure, songs, search, busy, pick: () => pick(), attach: (id: string) => pick(id), refresh, lists, mutate, liked, history,
     queue, clearHistory: () => collect(true) };
 }
