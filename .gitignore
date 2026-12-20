@@ -1,16 +1,33 @@
+# Local desktop references
+/otofy-pc-version/
+/otofy-pc-version-docs/
+
 node_modules/
-build/
+.expo/
 dist/
 coverage/
-.DS_Store
 *.log
-.env*
-.env.example
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+*.p8
+*.p12
+*.mobileprovision
+credentials.json
+local.properties
 .gradle/
-android/.gradle/
-android/build/
-android/app/build/
-android/local.properties
-android/app/.cxx/
-android/capacitor-cordova-android-plugins/
+*.apk
+*.aab
+.DS_Store
+Thumbs.db
 
+
+# Cloudflare and Supabase
+.wrangler/
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+supabase/.temp/
+supabase/.branches/
