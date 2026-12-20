@@ -52,13 +52,31 @@ internal object Streams : ResolvingDataSource.Resolver {
             payload.toString(),visitor))
         val formats = data.optJSONObject("streamingData")?.optJSONArray("adaptiveFormats")
             ?: throw IOException("No playable YouTube Music audio")
-        return (0 until formats.length()).map { formats.getJSONObject(it) }
+        val candidates = (0 until formats.length()).map { formats.getJSONObject(it) }
             .filter { it.optString("mimeType").startsWith("audio/") &&
                 it.optString("url").startsWith("https://") &&
                 Uri.parse(it.optString("url")).host?.endsWith(".googlevideo.com") == true }
-            .sortedWith(compareByDescending<JSONObject> { it.optInt("itag") == 251 }
+            // Prefer AAC on Android. API 37 can abort in MediaCodec when releasing
+            // an Opus decoder after a long seek. Avoid handing it that format.
+            .filter { android.os.Build.VERSION.SDK_INT != 37 || it.optString("mimeType").startsWith("audio/mp4") }
+            .sortedWith(compareByDescending<JSONObject> { it.optInt("itag") == 140 }
                 .thenByDescending { it.optInt("bitrate") })
-            .firstOrNull()?.getString("url") ?: throw IOException("No playable YouTube Music audio")
+        for (format in candidates) {
+            val url = format.getString("url")
+            val length = format.optLong("contentLength",0)
+            // A successful initial range alone can be a short preview.
+            val start = (length - 1024).coerceAtLeast(0)
+            val probe = URL(url).openConnection() as HttpURLConnection
+            try {
+                probe.connectTimeout = 4000
+                probe.readTimeout = 4000
+                probe.setRequestProperty("Range","bytes=" + start + "-" + (start + 1))
+                if (probe.responseCode in listOf(200,206) && probe.contentType?.startsWith("audio/") == true) return url
+            } catch (_: IOException) {
+                continue
+            } finally { probe.disconnect() }
+        }
+        throw IOException("No playable YouTube Music audio")
     }
 
     @Synchronized private fun clientId(): String {
