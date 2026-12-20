@@ -23,7 +23,6 @@ local.properties
 .DS_Store
 Thumbs.db
 
-
 # Cloudflare and Supabase
 .wrangler/
 .dev.vars
@@ -31,3 +30,5 @@ Thumbs.db
 !.dev.vars.example
 supabase/.temp/
 supabase/.branches/
+/android/
+/modules/*/android/build/
