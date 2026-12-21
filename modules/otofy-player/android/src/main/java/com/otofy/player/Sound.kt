@@ -84,6 +84,8 @@ internal class SoundProcessor : BaseAudioProcessor() {
         if (input.encoding == C.ENCODING_PCM_16BIT && input.channelCount in 1..2) input else AudioProcessor.AudioFormat.NOT_SET
     override fun onFlush() { tone = null }
     override fun queueInput(input: ByteBuffer) {
+        // Media3 may drain the pipeline with the shared EMPTY_BUFFER.
+        if (!input.hasRemaining()) return
         val out = replaceOutputBuffer(input.remaining())
         val config = sound
         val spectrum = analyzing

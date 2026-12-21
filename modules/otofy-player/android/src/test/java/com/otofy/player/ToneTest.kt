@@ -5,6 +5,15 @@ import org.junit.Test
 import kotlin.math.*
 
 class ToneTest {
+    @androidx.media3.common.util.UnstableApi
+    @Test fun emptyPipelineInputIsANoOp() {
+        val processor = SoundProcessor()
+        repeat(2) {
+            processor.queueInput(androidx.media3.common.audio.AudioProcessor.EMPTY_BUFFER)
+            assertFalse(processor.output.hasRemaining())
+        }
+    }
+
     @Test fun flatIsTransparentAndPeakBoostIsCalibrated() {
         for (db in listOf(-12.0,0.0,12.0)) {
             val tone = Tone(Sound(DoubleArray(10).apply { this[5] = db }),48000,true)
