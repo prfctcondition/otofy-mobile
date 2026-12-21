@@ -7,7 +7,7 @@ module.exports = ({ config }) => {
   return {
     ...config,
     name: beta ? 'Otofy Beta' : 'Otofy',
-    version: beta ? '0.2.0-beta.2' : config.version,
+    version: beta ? '0.2.0-beta.3' : config.version,
     scheme: 'otofy-' + variant,
     android: {
       ...config.android,

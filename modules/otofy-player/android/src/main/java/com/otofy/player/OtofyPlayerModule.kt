@@ -110,6 +110,12 @@ class OtofyPlayerModule : Module() {
         Function("cancelSearch") { key: String -> Streams.cancel(key) }
         AsyncFunction("soundCloudDownload") { id: String -> Streams.download(id) }
         Function("networkReport") { NetworkReport.report() }
+        AsyncFunction("copyPlaybackError") {
+            val context = requireNotNull(appContext.reactContext)
+            val report = checkNotNull(PlaybackService.active?.lastFailure)
+            context.getSystemService(android.content.ClipboardManager::class.java)
+                .setPrimaryClip(android.content.ClipData.newPlainText("Otofy playback", report))
+        }.runOnQueue(Queues.MAIN)
         AsyncFunction("importAudio") { source: String, name: String ->
             LocalAudio.read(requireNotNull(appContext.reactContext), source, name)
         }

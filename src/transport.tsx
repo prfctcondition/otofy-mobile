@@ -1,4 +1,5 @@
 import { router } from 'expo-router';
+import player from '../modules/otofy-player';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Alert, ActivityIndicator, Keyboard, FlatList, useWindowDimensions, TextInput, Modal, Pressable, ScrollView, Share, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -75,8 +76,30 @@ export function Progress({ compact = false }: { compact?: boolean }) {
 }
 
 export function Issue() {
-  const { message, retry, t, colors } = useOtofy();
+  const { message, retry, t, colors, prefs } = useOtofy();
   if (!message) return null;
+  if (message === t.playbackError) {
+    const ru = prefs.language === 'ru';
+    const copy = ru ? 'Скопировать лог' : 'Copy log';
+    return <View style={[s.row,styles.item,{backgroundColor:colors.raised}]}>
+      <Pressable testID="copy-playback-error" accessibilityRole="button" accessibilityLabel={message+'. '+copy}
+        style={[s.grow,s.row,{gap:10,minHeight:48}]} onPress={async()=>{
+          try {
+            await player.copyPlaybackError();
+            Alert.alert(ru?'Лог скопирован':'Log copied');
+          } catch { Alert.alert(ru?'Не удалось скопировать лог':'Could not copy log'); }
+        }}>
+        <Icon name="copy-outline"/>
+        <View style={s.grow}>
+          <Label size={14} accessibilityLiveRegion="polite">{message}</Label>
+          <Label size={13} muted>{copy}</Label>
+        </View>
+      </Pressable>
+      <Pressable testID="retry-playback" accessibilityRole="button" onPress={retry} style={[s.center,{minHeight:48,minWidth:48,maxWidth:'40%'}]}>
+        <Label weight="bold" size={14}>{t.retry}</Label>
+      </Pressable>
+    </View>;
+  }
   return <Pressable accessibilityRole="button" onPress={retry} style={[s.row, styles.item, { backgroundColor: colors.raised }]}>
     <Icon name="alert-circle-outline" />
     <Label style={s.grow} size={14} accessibilityLiveRegion="polite">{message}</Label>

@@ -68,7 +68,7 @@ private class CatalogSource(private val item: MediaItem, private val data: DataS
             handler.post {
                 if (serial != generation) return@post
                 val stream = result.getOrElse {
-                    failure = IOException("SoundCloud unavailable", it)
+                    failure = StreamFailure(FailureStage.SC_RESOLVE, it)
                     return@post
                 }
                 val resolver = ResolvingDataSource.Factory(data) { spec ->

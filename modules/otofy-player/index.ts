@@ -24,6 +24,7 @@ declare class OtofyPlayer extends NativeModule<Events> {
   cancelSearch(key:string): void;
   soundCloudDownload(id:string): Promise<string>;
   networkReport(): string;
+  copyPlaybackError(): Promise<void>;
   connect(): Promise<void>;
   command(action: Action, value: number): Promise<void>;
   readTransfer(uri: string): Promise<string>;

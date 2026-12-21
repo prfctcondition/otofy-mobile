@@ -4,6 +4,7 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Network
 import android.net.Uri
 import android.app.PendingIntent
@@ -171,6 +172,17 @@ class PlaybackService : MediaSessionService() {
 
     private val networkManager by lazy { getSystemService(ConnectivityManager::class.java) }
     private var resumeKey: Int? = null
+    internal var lastFailure: String? = null
+        private set
+
+    private fun networkSnapshot(): String = runCatching {
+        val caps = networkManager.getNetworkCapabilities(networkManager.activeNetwork)
+            ?: return@runCatching "network=none"
+        "vpn=" + caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) +
+            " wifi=" + caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) +
+            " mobile=" + caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) +
+            " validated=" + caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }.getOrDefault("network=unknown")
     private val networkListener = object : ConnectivityManager.NetworkCallback() {
         override fun onLost(network: Network) { Streams.invalidate() }
         override fun onAvailable(network: Network) {
@@ -247,15 +259,25 @@ class PlaybackService : MediaSessionService() {
             private var retriedKey: Int? = null
 
             override fun onPlayerError(error: PlaybackException) {
-                val row = rows.getOrNull(player.currentMediaItemIndex) ?: return
+                val row = rows.getOrNull(player.currentMediaItemIndex)
+                val code = error.catalogStatus()
+                NetworkReport.event(code ?: error.errorCode)
+                lastFailure = listOf(
+                    "Otofy playback · " + packageName.substringAfterLast('.') + " " +
+                        packageManager.getPackageInfo(packageName, 0).versionName + " · API " + android.os.Build.VERSION.SDK_INT,
+                    "utcMs=" + System.currentTimeMillis() + " source=" + playbackSource(row?.audioId),
+                    "media3=" + error.errorCodeName + " (" + error.errorCode + ") http=" + (code ?: "-"),
+                    "cause=" + playbackCause(error) + " retry=" + (retriedKey != null && retriedKey == row?.key),
+                    networkSnapshot(),
+                    "positionMs=" + player.currentPosition + " bufferedMs=" + player.bufferedPosition
+                ).joinToString("\n")
+                if (row == null) return
                 if (!row.audioId.startsWith("YT:") && !row.audioId.startsWith("SC:")) return
                 Streams.invalidate(row.audioId)
                 val networkError = error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
                     error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
                     networkManager.activeNetwork == null
                 if (networkError) resumeKey = row.key
-                val code = error.catalogStatus()
-                NetworkReport.event(code ?: error.errorCode)
                 if (networkManager.activeNetwork == null) return
                 val delay = StreamPolicy.retryDelay(code,networkError,retriedKey == row.key) ?: return
                 retriedKey = row.key
@@ -364,6 +386,7 @@ class PlaybackService : MediaSessionService() {
         try {
             when (action) {
                 "profile" -> {
+                    lastFailure = null
                     Streams.invalidate()
                     player.pause()
                     player.stop()

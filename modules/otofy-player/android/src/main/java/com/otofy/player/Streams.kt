@@ -88,10 +88,12 @@ internal object Streams : ResolvingDataSource.Resolver {
 
     private fun youtube(id: String): String {
         val results = ExecutorCompletionService<String?>(resolvers)
-        val httpError = java.util.concurrent.atomic.AtomicReference<CatalogHttp>()
+        val failure = java.util.concurrent.atomic.AtomicReference<Throwable>()
         fun submit(backup: Boolean) = results.submit(java.util.concurrent.Callable {
             runCatching { youtubeStream(id, backup) }
-                .onFailure { if (it is CatalogHttp) httpError.set(it) }.getOrNull()
+                .onFailure { e ->
+                    if (e.catalogStatus() != null) failure.set(e) else failure.compareAndSet(null, e)
+                }.getOrNull()
         })
         val primary = submit(false)
         val early = results.poll(230, TimeUnit.MILLISECONDS)
@@ -102,7 +104,7 @@ internal object Streams : ResolvingDataSource.Resolver {
                 val completed = results.poll(15, TimeUnit.SECONDS) ?: return@repeat
                 completed.get()?.let { return it }
             }
-            throw httpError.get() ?: IOException("No verified YouTube stream")
+            throw StreamFailure(FailureStage.YT_RESOLVE, failure.get() ?: java.net.SocketTimeoutException())
         } finally {
             primary.cancel(true)
             fallback.cancel(true)
@@ -125,7 +127,7 @@ internal object Streams : ResolvingDataSource.Resolver {
         val data = JSONObject(read("https://www.youtube.com/youtubei/v1/player?prettyPrint=false&alt=json",
             payload.toString(),visitor))
         val formats = data.optJSONObject("streamingData")?.optJSONArray("adaptiveFormats")
-            ?: throw IOException("No playable YouTube Music audio")
+            ?: throw StreamFailure(FailureStage.YT_PLAYER, status = data.optJSONObject("playabilityStatus")?.optString("status").orEmpty())
         val candidates = (0 until formats.length()).map { formats.getJSONObject(it) }
             .filter { it.optString("mimeType").startsWith("audio/") &&
                 it.optString("url").startsWith("https://") &&
@@ -135,6 +137,7 @@ internal object Streams : ResolvingDataSource.Resolver {
             .filter { android.os.Build.VERSION.SDK_INT != 37 || it.optString("mimeType").startsWith("audio/mp4") }
             .sortedWith(compareByDescending<JSONObject> { it.optInt("itag") == 140 }
                 .thenByDescending { it.optInt("bitrate") })
+        var probeError: IOException? = null
         for (format in candidates) {
             if (Thread.currentThread().isInterrupted) throw IOException("Cancelled")
             val url = format.getString("url")
@@ -146,12 +149,15 @@ internal object Streams : ResolvingDataSource.Resolver {
                 probe.connectTimeout = 4000
                 probe.readTimeout = 4000
                 probe.setRequestProperty("Range","bytes=" + start + "-" + (start + 1))
-                if (probe.responseCode in listOf(200,206) && probe.contentType?.startsWith("audio/") == true) return url
-            } catch (_: IOException) {
-                continue
+                val code = probe.responseCode
+                if (code in listOf(200,206) && probe.contentType?.startsWith("audio/") == true) return url
+                probeError = if (code in 400..599) CatalogHttp(code) else null
+                if (code == 429) break
+            } catch (e: IOException) {
+                probeError = e
             } finally { probe.disconnect() }
         }
-        throw IOException("No playable YouTube Music audio")
+        throw StreamFailure(if (candidates.isEmpty()) FailureStage.YT_PLAYER else FailureStage.YT_PROBE, probeError)
     }
 
     @Synchronized private fun clientId(): String {
