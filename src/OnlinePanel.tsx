@@ -165,9 +165,3 @@ export function useWave(seed?:string) {
   }
   return {start,busy,ids,artists};
 }
-
-export function Wave({seed}:{seed:string}) {
-  const {t,prefs} = useOtofy();
-  const {start,busy} = useWave(seed);
-  return <Primary icon={busy?'close':'radio'} label={busy?t.cancel:prefs.language==='ru'?'Радио трека':'Track radio'} press={()=>start()} />;
-}

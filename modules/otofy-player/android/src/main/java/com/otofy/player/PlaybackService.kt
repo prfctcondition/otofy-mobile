@@ -5,6 +5,10 @@ import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.Uri
+import android.app.PendingIntent
+import android.content.Intent
+import androidx.media3.session.DefaultMediaNotificationProvider
 import android.os.Handler
 import android.os.Looper
 import androidx.media3.common.*
@@ -33,14 +37,28 @@ class PlaybackService : MediaSessionService() {
     private var events = JSONArray()
     private fun loadEvents(): JSONArray =
         runCatching { JSONArray(prefs.getString("history", "[]")) }.getOrDefault(JSONArray())
-    private data class Entry(val key: Int, val id: String, val title: String, val artist: String, val duration: Long, val audioId: String = id) {
-        fun json() = JSONArray(listOf(key, id, title, artist, duration, audioId))
+    private data class Entry(val key: Int, val id: String, val title: String, val artist: String, val duration: Long, val audioId: String = id,
+                             val cover: String = "", val album: String = "") {
+        fun json() = JSONArray(listOf(key, id, title, artist, duration, audioId, cover, album))
     }
     private var rows = listOf<Entry>()
+    private fun artwork(row: Entry): Uri? {
+        val uri = Uri.parse(row.cover)
+        if (uri.scheme == "https" && uri.host != null) return uri
+        if (uri.scheme == "file" && row.audioId.matches(Regex("[a-f0-9]{64}"))) {
+            return Uri.fromFile(java.io.File(filesDir,"audio/" + row.audioId + ".jpg"))
+        }
+        if (row.id.matches(Regex("YT:[A-Za-z0-9_-]{11}"))) {
+            return Uri.parse("https://i.ytimg.com/vi/" + row.id.drop(3) + "/hqdefault.jpg")
+        }
+        return null
+    }
+
     private fun media(row: Entry) = MediaItem.Builder().setMediaId(row.key.toString())
         .setUri(LocalAudio.uri(this, row.audioId))
         .setMediaMetadata(MediaMetadata.Builder().setTitle(row.title).setArtist(row.artist)
-            .setIsPlayable(true).build()).build()
+            .setArtworkUri(artwork(row)).setAlbumTitle(row.album.ifBlank { null })
+            .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC).setIsPlayable(true).build()).build()
 
     private val checkpoint = object : Runnable {
         override fun run() {
@@ -75,13 +93,23 @@ class PlaybackService : MediaSessionService() {
             .setAudioAttributes(AudioAttributes.DEFAULT, true)
             .setHandleAudioBecomingNoisy(true).setWakeMode(C.WAKE_MODE_LOCAL).build()
         engine.setPreloadConfiguration(ExoPlayer.PreloadConfiguration(5_000_000L))
-        session = MediaSession.Builder(this, engine).build()
+        val scheme = if (packageName.endsWith(".preview")) "otofy-preview" else "otofy-dev"
+        val openPlayer = Intent(Intent.ACTION_VIEW, Uri.parse("$scheme:///player"))
+            .setClassName(packageName, "$packageName.MainActivity")
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val activity = PendingIntent.getActivity(this, 1, openPlayer,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        setMediaNotificationProvider(DefaultMediaNotificationProvider.Builder(this).build().apply {
+            setSmallIcon(R.drawable.otofy_notification)
+        })
+        session = MediaSession.Builder(this, engine).setSessionActivity(activity).build()
         runCatching {
             val data = JSONObject(requireNotNull(prefs.getString("queue", null)))
             val list = data.getJSONArray("rows")
             rows = List(list.length()) { i ->
                 val r = list.getJSONArray(i)
-                Entry(r.getInt(0), r.getString(1), r.getString(2), r.getString(3), r.getLong(4), r.optString(5, r.getString(1)))
+                Entry(r.getInt(0), r.getString(1), r.getString(2), r.getString(3), r.getLong(4), r.optString(5, r.getString(1)),
+                    r.optString(6, ""), r.optString(7, ""))
             }.filterNot { it.audioId == "dawn" || it.audioId == "dusk" }
             val keys = rows.map { it.key }.toSet()
             require(rows.isNotEmpty() && keys.size == rows.size)
@@ -205,7 +233,8 @@ class PlaybackService : MediaSessionService() {
     // upcoming items on shuffle, so media keys and preloading use this order too.
     internal fun edit(action: String, key: Int, songs: List<Map<String, Any>>) {
         val input = songs.map { Entry(++serial, it["id"] as String, it["title"] as String,
-            it["artist"] as String, (it["duration"] as Number).toLong(), it["audioId"] as? String ?: it["id"] as String) }
+            it["artist"] as String, (it["duration"] as Number).toLong(), it["audioId"] as? String ?: it["id"] as String,
+            it["cover"] as? String ?: "", it["album"] as? String ?: "") }
         val index = player.currentMediaItemIndex
         val at = rows.indexOfFirst { it.key == key }
         val keys = rows.map { it.key }

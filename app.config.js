@@ -3,7 +3,7 @@ module.exports = ({ config }) => {
   if (process.env.OTOFY_VARIANT !== 'preview') return config;
   return {
     ...config,
-    name: 'Otofy Preview',
+    name: 'Otofy',
     scheme: 'otofy-preview',
     android: { ...config.android, package: 'com.otofy.mobile.preview' },
     plugins: config.plugins.filter(plugin => plugin !== 'expo-dev-client'),

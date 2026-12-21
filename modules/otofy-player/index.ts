@@ -30,7 +30,7 @@ declare class OtofyPlayer extends NativeModule<Events> {
   saveTransfer(json: string): Promise<boolean>;
   copyCode(code: string): Promise<void>;
   importAudio(uri: string, name: string): Promise<Omit<Song, 'added'>>;
-  edit(action: Edit, key: number, songs: Pick<Song, 'id' | 'title' | 'artist' | 'duration' | 'audioId'>[]): Promise<void>;
+  edit(action: Edit, key: number, songs: Pick<Song, 'id' | 'title' | 'artist' | 'duration' | 'audioId' | 'cover' | 'album'>[]): Promise<void>;
   history(): Promise<string>;
   acknowledge(key: string): Promise<void>;
 }

@@ -6,6 +6,8 @@ import { Appearance } from 'react-native';
 import { Session, useOtofy } from '../src/context';
 import { ActionSheet } from '../src/transport';
 
+export const unstable_settings = { initialRouteName: '(tabs)' };
+
 function Root() {
   const { colors, prefs } = useOtofy();
   useEffect(() => {

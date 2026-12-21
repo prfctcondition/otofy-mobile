@@ -118,8 +118,8 @@ function useSession(fontsReady: boolean) {
       if (key >= ids.length) key = 0;
     }
     const data = ids.map(id => {
-      const { title, artist, duration } = catalog[id];
-      return { id, title, artist, duration, audioId: catalog[id].audioId ?? id };
+      const { title, artist, duration, album, cover } = catalog[id];
+      return { id, title, artist, duration, album, cover, audioId: catalog[id].audioId ?? id };
     });
     player.edit(action, key, data).catch(() => setFailure(true));
   }

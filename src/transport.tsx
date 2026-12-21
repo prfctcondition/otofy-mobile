@@ -18,23 +18,32 @@ export function Progress({ compact = false }: { compact?: boolean }) {
   const { colors, t, send, ready } = useOtofy();
   const { position, duration } = useSyncExternalStore(positionStore.subscribe, positionStore.get);
   const [width, setWidth] = useState(1);
+  const [drag,preview] = useState<number>();
+  const time = drag ?? position;
+  const target = (x:number)=>Math.max(0,Math.min(duration,Math.round(duration*x/width)));
   const rail = <View pointerEvents="none" style={{ backgroundColor: colors.rail, height: compact ? 3 : 5, borderRadius: 4 }}>
-    <View style={{ width: `${100 * position / duration}%`, height: '100%', backgroundColor: colors.ink, borderRadius: 4 }}>
+    <View style={{ width: `${100 * time / Math.max(1,duration)}%`, height: '100%', backgroundColor: colors.ink, borderRadius: 4 }}>
       {!compact && <View style={[styles.thumb, { backgroundColor: colors.ink }]} />}
     </View>
   </View>;
   if (compact) return rail;
   return <>
-    <Pressable disabled={!ready} style={{ height: 48, justifyContent: 'center' }}
+    <View testID="player-seek" accessible style={{ height: 48, justifyContent: 'center' }}
       accessibilityRole="adjustable" accessibilityLabel={t.seek}
-      accessibilityValue={{ min: 0, max: duration, now: position, text: clock(position) }}
+      accessibilityValue={{ min: 0, max: duration, now: time, text: clock(time) }}
       accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
-      onAccessibilityAction={e => send('seek', position + (e.nativeEvent.actionName === 'increment' ? 2000 : -2000))}
+      accessibilityState={{disabled:!ready}}
+      onAccessibilityAction={e => ready && send('seek',Math.max(0,Math.min(duration,
+        position + (e.nativeEvent.actionName === 'increment' ? 2000 : -2000))))}
       onLayout={e => setWidth(Math.max(1, e.nativeEvent.layout.width))}
-      onPress={e => send('seek', duration * e.nativeEvent.locationX / width)}>{rail}</Pressable>
-    <View style={[s.space, { marginTop: -8 }]} pointerEvents="none">
-      <Label muted weight="mono" size={13}>{clock(position)}</Label>
-      <Label muted weight="mono" size={13}>{clock(duration)}</Label>
+      onStartShouldSetResponder={()=>ready}
+      onResponderGrant={e=>preview(target(e.nativeEvent.locationX))}
+      onResponderMove={e=>preview(target(e.nativeEvent.locationX))}
+      onResponderTerminate={()=>preview(undefined)}
+      onResponderRelease={e=>{preview(undefined);send('seek',target(e.nativeEvent.locationX));}}>{rail}</View>
+    <View style={[s.space, { marginTop: -10, marginBottom: 4 }]} pointerEvents="none">
+      <Label muted weight="mono" size={12}>{clock(time)}</Label>
+      <Label muted weight="mono" size={12}>{clock(duration)}</Label>
     </View>
   </>;
 }

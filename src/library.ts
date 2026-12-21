@@ -52,6 +52,7 @@ export function initialize(): Settings {
   if (db.getFirstSync<{ user_version: number }>('PRAGMA user_version')?.user_version === 2) {
     db.withTransactionSync(() => db.execSync(removeDemos));
   }
+  db.execSync('CREATE TABLE IF NOT EXISTS localLyrics (trackId TEXT PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE, body TEXT NOT NULL)');
   if (owner) db.execSync(cloudSchema);
   return JSON.parse(db.getFirstSync<{value: string}>('SELECT value FROM settings WHERE id=1')!.value);
 }
@@ -132,4 +133,13 @@ export function saveOnline(rows: import('./online').Hit[], ids: string[]) {
       ids.push(row.id);
     }
   });
+}
+
+export function localLyrics(id:string) {
+  return db.getFirstSync<{body:string}>('SELECT body FROM localLyrics WHERE trackId=?',id)?.body;
+}
+
+export function replaceLyrics(id:string, body?:string) {
+  if (body) run('INSERT OR REPLACE INTO localLyrics(trackId,body) VALUES (?,?)',id,body);
+  else run('DELETE FROM localLyrics WHERE trackId=?',id);
 }

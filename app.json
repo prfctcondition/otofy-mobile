@@ -1,6 +1,7 @@
 {
   "expo": {
-    "name": "Otofy Dev",
+    "name": "Otofy",
+    "icon": "./assets/otofy.png",
     "slug": "otofy-mobile",
     "version": "0.2.0",
     "scheme": "otofy-dev",
@@ -8,7 +9,9 @@
       "android"
     ],
     "android": {
-      "package": "com.otofy.mobile.dev"
+      "package": "com.otofy.mobile.dev",
+      "versionCode": 2,
+      "adaptiveIcon": { "foregroundImage": "./assets/otofy.png", "backgroundColor": "#1c3061" }
     },
     "plugins": [
       "expo-router",
