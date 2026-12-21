@@ -7,7 +7,13 @@ import player from '../modules/otofy-player';
 
 const base = 'https://otofy-cloud.otofy.workers.dev/v1/';
 const key = 'otofy.account.v1';
-type Account = {id:string;name:string;access:string;refresh:string};
+type Account = {id:string;name:string;email?:string;avatarUrl?:string;access:string;refresh:string};
+type AuthResult = 'signed_in' | 'confirm_email';
+class CloudError extends Error {
+  constructor(readonly status:number, readonly code:string) {
+    super('HTTP '+status);
+  }
+}
 let initial: Account|null = null;
 try {
   const saved = secure.getItem(key);
@@ -27,8 +33,10 @@ async function call(path:string,body?:object,token?:string) {
       headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},
       body:body ? JSON.stringify(body) : undefined
     });
-    if (!result.ok) throw Error('HTTP '+result.status);
-    return await result.json();
+    const data = await result.json().catch(()=>null);
+    if (!result.ok) throw new CloudError(result.status,data?.error_code || data?.code || '');
+    if (!data) throw Error('Missing cloud response');
+    return data;
   } finally { clearTimeout(timer); }
 }
 
@@ -40,37 +48,47 @@ export function useCloud(prefs:library.Settings,refresh:()=>void) {
   const lock = useRef(false);
   const wake = useRef<()=>void>(()=>{});
   const ru = prefs.language==='ru';
-  async function run(task:()=>Promise<void>) {
+  async function run<T>(task:()=>Promise<T>, auth=false) {
     if (lock.current) return;
     lock.current=true; setLoading(true); setError('');
-    try { await task(); }
+    try { return await task(); }
     catch (e) {
       const code = e instanceof Error && /^HTTP \d+$/.test(e.message) ? ' · '+e.message : '';
-      setError((ru?'Не удалось подключиться. Проверьте сеть и вход в аккаунт':'Check your network and account sign-in')+code);
+      if (e instanceof CloudError && e.code==='email_not_confirmed') {
+        setError(ru?'Подтвердите адрес по ссылке из письма.':'Confirm your email using the link in your inbox.');
+      } else if (e instanceof CloudError && e.status===429) {
+        setError(ru?'Слишком много попыток. Попробуйте позже.':'Too many attempts. Try again later.');
+      } else if (auth && e instanceof CloudError && e.code==='invalid_credentials') {
+        setError(ru?'Неверная почта или пароль.':'Incorrect email or password.');
+      } else if (e instanceof CloudError && e.status===401 && !auth) {
+        setError(ru?'Сессия истекла. Выйдите и войдите снова.':'Your session expired. Sign out and sign in again.');
+      } else setError((ru?'Не удалось подключиться. Проверьте сеть и вход в аккаунт':'Check your network and account sign-in')+code);
     } finally { lock.current=false; setLoading(false); }
   }
-  function change(email?:string,password?:string) {
-    return run(async()=>{
+  function change(email?:string,password?:string,registration?:{username:string}) {
+    return run<AuthResult | undefined>(async()=>{
       let next:Account|null=null;
       if (email && password) {
-        const session = await call('auth/login',{email:email.trim(),password});
+        const session = await call(registration?'auth/register':'auth/login',{email:email.trim(),password,...registration});
+        if (registration && !session.access_token) return 'confirm_email';
         if (!session.access_token) throw Error('Login failed');
         const user = await call('auth/me',undefined,session.access_token);
         if (!user.id) throw Error('Missing profile');
-        next = {id:user.id,name:user.username || user.email,access:session.access_token,refresh:session.refresh_token};
+        next = {id:user.id,name:user.username || user.email || 'Otofy',email:user.email,avatarUrl:user.avatarUrl,access:session.access_token,refresh:session.refresh_token};
       }
       if (account) enqueue(library.db);
       await player.edit('profile',0,[]);
       library.switchProfile(next?.id || '',prefs);
       try {
-        if (next) secure.setItem(key,JSON.stringify(next));
+        if (next) await secure.setItemAsync(key,JSON.stringify(next));
         else await secure.deleteItemAsync(key);
       } catch (e) {
         library.switchProfile(account?.id || '',prefs);
         throw e;
       }
       initial=next; setAccount(next); setLast(''); refresh();
-    });
+      return next ? 'signed_in' : undefined;
+    },Boolean(email));
   }
   const sync = () => run(async()=>{
     if (!account) return;
@@ -83,7 +101,7 @@ export function useCloud(prefs:library.Settings,refresh:()=>void) {
         const tokens = await call('auth/refresh',{refresh_token:active.refresh});
         if (!tokens.access_token) throw Error('HTTP 401');
         active = {...active,access:tokens.access_token,refresh:tokens.refresh_token || active.refresh};
-        secure.setItem(key,JSON.stringify(active));
+        await secure.setItemAsync(key,JSON.stringify(active));
         initial=active; setAccount(active);
         return call(path,body,active.access);
       }
@@ -126,5 +144,5 @@ export function useCloud(prefs:library.Settings,refresh:()=>void) {
       clearInterval(interval); wake.current=()=>{};
     };
   },[account]);
-  return {profile:account?.id,name:account?.name,loading,error,last,change,sync,dirty:()=>wake.current()};
+  return {profile:account?.id,name:account?.name,email:account?.email,avatarUrl:account?.avatarUrl,loading,error,clearError:()=>setError(''),last,change,sync,dirty:()=>wake.current()};
 }

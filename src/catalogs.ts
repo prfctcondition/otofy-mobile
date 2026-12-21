@@ -31,21 +31,51 @@ async function music(query:string,signal:AbortSignal):Promise<Hit[]> {
   return rows;
 }
 
+// Bound each provider independently, including native calls that cannot be aborted.
+async function bounded<T>(signal: AbortSignal, ms: number, task: (signal: AbortSignal) => Promise<T>) {
+  if (signal.aborted) throw Error('Cancelled');
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  signal.addEventListener('abort', cancel);
+  const timer = setTimeout(cancel, ms);
+  try {
+    const stopped = new Promise<never>((_, reject) => {
+      controller.signal.addEventListener('abort', () => reject(Error(signal.aborted ? 'Cancelled' : 'Timeout')), { once: true });
+    });
+    return await Promise.race([task(controller.signal), stopped]);
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', cancel);
+  }
+}
+
+async function youtubeSearch(query: string, signal: AbortSignal, raw: boolean) {
+  const songs = bounded(signal, 2800, child => music(query, child)).catch(() => []);
+  const videos = () => bounded(signal, 2000, child => lookup('YT', query, child));
+  if (!raw) {
+    const rows = await songs;
+    return rows.length ? rows : videos();
+  }
+  const [musicRows, videoRows] = await Promise.all([songs, videos().catch(() => [])]);
+  const seen = new Set(musicRows.map(row => row.id));
+  return [...musicRows, ...videoRows.filter(row => row.id && !seen.has(row.id))];
+}
+
 const cache = new Map<string,{time:number;rows:Hit[]}>();
-export async function searchSource(source:Source,query:string,signal:AbortSignal):Promise<Hit[]> {
+export async function searchSource(source:Source,query:string,signal:AbortSignal,raw=false):Promise<Hit[]> {
   const direct = link(query);
-  const key = source+':'+(direct ? query : query.toLowerCase());
+  const key = source+(source==='YT' && raw ? ':raw:' : ':')+(direct ? query : query.toLowerCase());
   const old = cache.get(key);
   if (old && Date.now()-old.time<300000) return old.rows;
   const c = new AbortController();
   const stop = () => c.abort();
   if (signal.aborted) throw Error('Cancelled');
   signal.addEventListener('abort',stop);
-  const timer = setTimeout(stop,12000);
+  const timer = setTimeout(stop, direct ? 5000 : 12000);
   try {
     let rows:Hit[];
     if (source==='SC') {
-      rows = JSON.parse(await player.soundCloud(direct?.url || query,!!direct));
+      rows = JSON.parse(await bounded(c.signal, direct ? 5000 : 2800, () => player.soundCloud(direct?.url || query,!!direct)));
     } else if (source==='YT' && direct) {
       const hit = await describe(direct,c.signal).catch(()=>direct);
       const id = direct.url.match(/(?:[?&]v=|youtu\.be\/|\/shorts\/|\/embed\/)([\w-]{11})(?:[?&#/]|$)/)?.[1];
@@ -57,8 +87,7 @@ export async function searchSource(source:Source,query:string,signal:AbortSignal
       rows = [{...hit,id:'YT:'+id,duration:Number(info?.lengthSeconds)*1000 || 1,
         title:info?.title || hit.title,artist:info?.author || hit.artist,cover:'https://i.ytimg.com/vi/'+id+'/hqdefault.jpg'}];
     } else if (source==='YT') {
-      rows = await music(query,c.signal).catch(()=>[]);
-      if (!rows.length) rows = await lookup('YT',query,c.signal);
+      rows = await youtubeSearch(query, c.signal, raw);
     } else return lookup(source,query,signal);
     if (c.signal.aborted) throw Error('Cancelled');
     if (cache.size>=80) cache.delete(cache.keys().next().value!);

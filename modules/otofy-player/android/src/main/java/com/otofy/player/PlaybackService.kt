@@ -1,5 +1,6 @@
 package com.otofy.player
 
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -87,7 +88,24 @@ class PlaybackService : MediaSessionService() {
         }
         active = this
         player.addListener(object : Player.Listener {
+            private var retriedKey: Int? = null
+
+            override fun onPlayerError(error: PlaybackException) {
+                val row = rows.getOrNull(player.currentMediaItemIndex) ?: return
+                if (retriedKey == row.key || !(row.audioId.startsWith("YT:") || row.audioId.startsWith("SC:"))) return
+                val response = generateSequence<Throwable>(error) { it.cause }
+                    .filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
+                if (response?.responseCode !in setOf(401, 403, 410)) return
+                retriedKey = row.key
+                // Reopen the stable catalog URI at the same position, resolving a fresh stream once.
+                handler.post {
+                    if (active === this@PlaybackService && player.currentMediaItem?.mediaId == row.key.toString()
+                        && player.playerError === error) player.prepare()
+                }
+            }
+
             override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
+                retriedKey = null
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) lastPlayed = -1
             }
             override fun onEvents(player: Player, events: Player.Events) {

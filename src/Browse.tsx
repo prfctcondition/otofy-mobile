@@ -77,7 +77,9 @@ function GroupRow({ group, open }: { group: Group; open: (key: string) => void }
   return <View style={s.row}>
     <Pressable accessibilityRole="button" onPress={() => open(group.key)} testID={'collection-' + group.key}
       style={[s.row, s.grow, { gap: 14, minHeight: 74 }]}>
-      <Art id={group.key} ids={group.ids} size={54} />
+      {group.category === 'artists' || group.category === 'albums'
+        ? <Art id={group.ids[0]} size={54} />
+        : <Art id={group.key} ids={group.ids} size={54} />}
       <View style={s.grow}>
         <Label weight="bold" size={17} numberOfLines={2}>{group.name}</Label>
         <Label muted size={14}>{t.songCount(group.ids.length)}</Label>
@@ -115,7 +117,9 @@ function Catalog({ page, groups, open, group, back }: {
   const ids = rows.map(r => r.id);
   const playable = ids.some(id => songs[id]?.uri);
   const matchesGroups = group ? [] : groups.filter(g =>
-    (filter === 'all' || filter === g.category) && matches(query, g.name));
+    (filter === 'all'
+      ? page !== 'library' || g.category === 'all' || g.category === 'lists'
+      : filter === g.category) && matches(query, g.name));
   if (sort === 'byName') matchesGroups.sort((a,b) => a.name.localeCompare(b.name));
   const include = group || filter === 'songs' || (filter === 'all' && (page === 'search' || !!query));
   type Row = Group | { id: string; i: number; index: number };
@@ -147,7 +151,9 @@ function Catalog({ page, groups, open, group, back }: {
           <View style={s.grow}/>
           <Button name={tools?'close':'ellipsis-horizontal'} label={tools?t.close:t.more} press={()=>setTools(v=>!v)}/>
         </> : <>
-          <Label weight="heavy" size={32} style={s.grow}>{t[page]}</Label>
+          <Label weight="heavy" size={32} numberOfLines={1} adjustsFontSizeToFit style={s.grow}>{t[page]}</Label>
+          {page==='library' && <Button name="cloud-outline" testID="cloud-account" label="Otofy Cloud"
+            press={()=>router.navigate('/account')}/>}
           {page==='library' && <Button name="swap-horizontal" testID="transfer" label={t.transfer}
             press={()=>router.navigate('/transfer')}/>}
           <Button name="add-circle-outline" testID="create" label={t.create}
@@ -180,7 +186,6 @@ function Catalog({ page, groups, open, group, back }: {
         {group.key==='history' && <Button name="trash-outline" label={t.clearHistory} press={()=>confirm(t.confirm,clearHistory)}/>}
       </View>}
 
-      {!group && page === 'library' && <View style={{ marginBottom: 12 }}><Import /></View>}
       {!group && page==='library' && prefs.pinnedGenre && !query && filter==='all' &&
         <Pressable accessibilityRole="button" onPress={()=>open('hyperpop')} style={[s.row,{minHeight:64,gap:12}]}>
           <Mosaic kind="hyperpop" size={48}/>
@@ -259,8 +264,8 @@ function ProfileBrowse({ page }: { page: Page }) {
     for (const field of ['artist','album'] as const) {
       const grouped = new Map<string,string[]>();
       for (const song of Object.values(songs)) {
-        const name = song[field];
-        if (!name) continue;
+        const name = song[field]?.trim();
+        if (!name || (field === 'album' && /^(unknown( album)?|<unknown>|неизвестный альбом)$/i.test(name))) continue;
         if (!grouped.has(name)) grouped.set(name, []);
         grouped.get(name)!.push(song.id);
       }

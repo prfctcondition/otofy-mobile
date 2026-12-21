@@ -1,4 +1,3 @@
-import { Account } from '../src/Account';
 import { router } from 'expo-router';
 import { Pressable, ScrollView, Switch, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -8,7 +7,7 @@ import { themes } from '../src/model';
 import { Background, Button, Heading, Icon, Primary, Label, s } from '../src/ui';
 
 export default function Settings() {
-  const { t, prefs, setPrefs, colors, songs, pick, busy } = useOtofy();
+  const { t, prefs, setPrefs, colors, songs, pick, busy, cloud } = useOtofy();
   const panel = { backgroundColor: colors.panel, borderRadius: 16, padding: 8 };
   return <View style={s.grow}>
     <Background />
@@ -19,7 +18,11 @@ export default function Settings() {
           <Label size={26} weight="heavy" style={s.grow}>{t.settings}</Label>
         </View>
         <Issue />
-        <Account />
+        <View style={[panel, { marginTop: 10 }]}>
+          <Primary icon="cloud-outline" testID="cloud-settings" label={prefs.language === 'ru' ?
+            'Аккаунт и синхронизация' : 'Account & Cloud Sync'} press={() => router.navigate('/account')} />
+          {!!cloud.name && <Label muted style={{ padding: 8 }}>{cloud.name}</Label>}
+        </View>
         <Heading>{t.theme}</Heading>
         <View style={panel}>
           {themes.map(theme => (

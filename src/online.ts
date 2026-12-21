@@ -3,24 +3,33 @@ export type Hit = {
   source: Source | 'Spotify'; title: string; artist: string; url: string;
   id?: string; duration?: number; downloads?: boolean; plays?: number; cover?: string; genre?: string;
 };
-const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
-const tokens = (s: string) => norm(s).split(' ').filter(x => x && !/^(ft|feat|featuring|vs|x|and|official|audio|video)$/.test(x));
+const norm = (s: string) => s.toLowerCase().normalize('NFKC').replace(/['’\x60]/g,'').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+function tokens(text: string, query = true) {
+  const words = norm(text).split(' ').filter(Boolean);
+  const candidates = words.filter(word => !query || !/^(ft|feat|featuring|vs|x|and|official|audio|video)$/.test(word));
+  const significant = candidates.filter(word => words.length <= 2 || word.length >= 2 || /^\d+$/.test(word));
+  return [...new Set(significant.length ? significant : candidates)];
+}
+const unknownArtists = new Set(['unknown artist','unknown','various artists','youtube','youtube music','soundcloud','untitled']);
 const hard = ['slowed','reverb','sped up','nightcore','tiktok','8d','bass boosted','mashup','bootleg','karaoke','reaction'];
 const soft = ['remix','edit','instrumental','acoustic','cover','live'];
 export function rank(query: string, rows: Hit[], raw: boolean) {
   const q = norm(query), words = tokens(query);
-  const parts = query.split(/\s+[-–—]\s+/).map(norm);
+  const parts = query.trim().split(/\s+[-–—]\s+(.+)$/).map(norm);
   const allowed = q + (/slowed|reverb/.test(q) ? ' slowed reverb' : '') + (q.includes('tiktok') ? ' sped up' : '');
   function coverage(text: string, keys = words) {
-    return keys.length ? keys.filter(k => text.includes(k)).length / keys.length : 1;
+    const phrase = q.replaceAll(' ', '');
+    if (keys === words && phrase.length >= 4 && text.replaceAll(' ', '').includes(phrase)) return 1;
+    const available = new Set(tokens(text, false));
+    return keys.length ? keys.filter(k => available.has(k)).length / keys.length : 1;
   }
   const scores = rows.map(row => {
-    const title = norm(row.title), artist = norm(row.artist);
+    const title = norm(row.title), artist = unknownArtists.has(norm(row.artist)) ? '' : norm(row.artist);
     const match = coverage(title + ' ' + artist);
     const extra = (m: string) => (' '+title+' ').includes(' '+m+' ') && !allowed.includes(m);
     const spam = /reupload|type beat|free beat|\d+ hours?|hour loop|full album|megamix|continuous mix|pitched (up|down)/.test(title);
     const noisy = hard.some(extra) || spam;
-    const score = (artist === q ? 2000 : 0) + match*500 + coverage(title)*100
+    const score = (artist && artist === q ? 2000 : 0) + match*500 + coverage(title)*100
       + (title === q ? 600 : title.startsWith(q) ? 300 : title.includes(q) ? 100 : 0)
       + (parts.length > 1 ? coverage(artist,tokens(parts[0]))*180 + coverage(title,tokens(parts[1]))*350 : 0)
       + Math.log10(1+(row.plays || 0))*6*match + (row.source === 'YT' ? 5 : 0)

@@ -93,10 +93,14 @@ internal object Streams : ResolvingDataSource.Resolver {
     private fun query(url: String): JSONObject {
         require(url.startsWith("$sc/"))
         val separator = if ('?' in url) "&" else "?"
-        try { return JSONObject(read(url + separator + "client_id=" + clientId())) }
-        catch (e: IOException) {
-            if (e.message in listOf("HTTP 401","HTTP 403")) client = null
-            throw e
+        val current = clientId()
+        fun request(id: String) = JSONObject(read(url + separator + "client_id=" + id))
+        return try {
+            request(current)
+        } catch (e: IOException) {
+            if (e.message !in setOf("HTTP 401", "HTTP 403", "HTTP 410")) throw e
+            synchronized(this) { if (client == current) client = null }
+            request(clientId())
         }
     }
 
@@ -128,8 +132,9 @@ internal object Streams : ResolvingDataSource.Resolver {
         val formats = t.getJSONObject("media").getJSONArray("transcodings")
         val choices = (0 until formats.length()).map { formats.getJSONObject(it) }
             .filter { it.getJSONObject("format").getString("protocol") == "hls" &&
-                !it.optBoolean("snipped") && !it.optString("url").contains("preview-media") }
-            .sortedByDescending { it.optString("preset") == "aac_160k" }
+                !it.optBoolean("snipped") && it.optString("url").startsWith("$sc/") &&
+                !Regex("preview-media|/(cbcs|ctrs|preview)/", RegexOption.IGNORE_CASE).containsMatchIn(it.optString("url")) }
+            .sortedByDescending { it.optString("preset") == "aac_160k" || it.getJSONObject("format").optString("mime_type").contains("mp4a.40.2") }
         for (choice in choices) {
             val url = try { query(choice.getString("url")).optString("url") } catch (_: IOException) { continue }
             if (url.startsWith("https://") && Uri.parse(url).host?.let { it.endsWith(".sndcdn.com") || it.endsWith(".soundcloud.cloud") } == true) return url

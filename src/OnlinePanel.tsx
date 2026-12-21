@@ -34,7 +34,7 @@ export function Online({query}:{query:string}) {
       const errors:string[] = [], items:Hit[] = [];
       await Promise.all(selected.map(async source => {
         try {
-          items.push(...await searchSource(source,query,c.signal));
+          items.push(...await searchSource(source,query,c.signal,raw));
         } catch (e) { errors.push(source+' · '+(e instanceof Error ? e.message : t.failure)); }
         if (c.signal.aborted) return;
         const rows = direct ? (items.length ? items : [direct]) : rank(query,items,raw);

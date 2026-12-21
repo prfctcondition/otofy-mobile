@@ -18,6 +18,7 @@ function Root() {
       <Stack.Screen name="(tabs)" />
       <Stack.Screen name="player" options={{ animation: prefs.reducedMotion ? 'none' : 'slide_from_bottom' }} />
       <Stack.Screen name="settings" />
+      <Stack.Screen name="account" />
       <Stack.Screen name="transfer" />
     </Stack>
     <ActionSheet />

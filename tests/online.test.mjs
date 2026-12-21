@@ -48,3 +48,11 @@ test('wave alternates artists, removes duplicates and skips the seed',()=>{
   const mix = waveTracks([[rows[0],rows[2],rows[3]],[rows[1],rows[2],rows[4]]],[rows[5]],'a');
   assert.deepEqual(mix.map(r=>r.id),['b','c','d','f','e']);
 });
+
+test('desktop token coverage handles apostrophes, repeated words and full-width input', () => {
+  const song = { artist: 'The Cure', title: "Friday I'm in Love" };
+  const unrelated = { artist: 'Different', title: 'Springtime' };
+  assert.deepEqual(rank('Ｆｒｉｄａｙ I’m in love love', [unrelated, song], false), [song]);
+  assert.deepEqual(rank('spring time', [unrelated], false), [unrelated]);
+  assert.deepEqual(rank('ring artist', [unrelated], false), []);
+});
