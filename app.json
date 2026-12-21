@@ -13,7 +13,6 @@
     "plugins": [
       "expo-router",
       "expo-dev-client",
-      "./plugins/demo-audio.js",
       "./plugins/windows-cmake.js"
     ],
     "userInterfaceStyle": "automatic"

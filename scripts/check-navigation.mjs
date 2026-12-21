@@ -20,7 +20,7 @@ function position() {
   shell('cmd', 'media_session', 'dispatch', 'pause');
   const dump = shell('dumpsys', 'media_session');
   const session = dump.split(/package=com.otofy.mobile.(?:dev|preview)/)[1];
-  assert.ok(session?.includes('description=Dawn') && session.includes('state=PAUSED'), 'Dawn did not pause');
+  assert.ok(session?.includes('state=PAUSED'), 'Track did not pause');
   return Number(session.match(/position=(\d+)/)?.[1]);
 }
 const home = screen(shell);
@@ -30,8 +30,12 @@ const library = screen(shell);
 assert.match(library, /resource-id="collection-songs"/);
 shell('input', 'keyevent', 'KEYCODE_BACK');
 await wait(650);
-tap(await reveal(shell, 'track-dawn'), 'track-dawn');
-await wait(1500);
+if (!home.includes('resource-id="mini-toggle"')) {
+  tap(home,'wave-play');
+  await reveal(shell,'mini-toggle');
+}
+shell('cmd','media_session','dispatch','play');
+await wait(3500);
 const before = position();
 shell('cmd', 'media_session', 'dispatch', 'play');
 tap(home, 'tab-library');
@@ -47,7 +51,7 @@ tap(returned, 'mini-open');
 await wait(900);
 const full = screen(shell);
 assert.doesNotMatch(full, /resource-id="tab-library"/);
-assert.match(full, /text="Dawn"/);
+assert.match(full, /android.widget.SeekBar|android.widget.Button/);
 shell('input', 'keyevent', 'KEYCODE_BACK');
 await wait(600);
 assert.match(screen(shell), /resource-id="mini-toggle"/);

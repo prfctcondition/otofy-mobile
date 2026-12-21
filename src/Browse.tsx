@@ -269,7 +269,7 @@ function ProfileBrowse({ page }: { page: Page }) {
         if (!grouped.has(name)) grouped.set(name, []);
         grouped.get(name)!.push(song.id);
       }
-      for (const [name, ids] of grouped) result.push({ key: field === 'album' && name === t.album ? 'album' : field + ':' + name,
+      for (const [name, ids] of grouped) result.push({ key: field + ':' + name,
         name, ids, category: field === 'artist' ? 'artists' : 'albums' });
     }
     return result;

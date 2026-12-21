@@ -78,8 +78,6 @@ export function Art({ id, size, ids }: { id: string; size: number; ids?: string[
     style={[s.center, { overflow:'hidden',width:size,height:size,borderRadius:8,
       backgroundColor:id==='liked'?'#f43f5e':system?'#142347':accent }]}>
     {system ? <Icon name={id==='liked'?'heart':id==='history'?'time-outline':'download-outline'} color="white" size={size*.48}/>
-      : id==='dawn'||id==='dusk' ? <Image source={require('../assets/demo.png')} fadeDuration={0} style={{
-        position:'absolute',width:'200%',height:'200%',left:id==='dawn'?0:'-100%',top:0}}/>
       : cover ? <Image source={{uri:cover}} style={StyleSheet.absoluteFill}/>
       : <Icon name="musical-notes" color="white" size={size*.48}/>}
   </View>;

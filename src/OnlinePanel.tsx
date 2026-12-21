@@ -85,11 +85,11 @@ export function useWave(seed?:string) {
   useEffect(() => () => ref.current?.abort(),[]);
   const ids = seed ? [seed] : [...new Set([...liked,...history])].filter(id => songs[id]?.added);
   const automatic = [...new Set(ids.map(id=>songs[id]?.artist).filter(Boolean))].slice(0,4);
-  const artists = !seed && prefs.waveArtists?.length ? prefs.waveArtists : automatic;
+  const artists = !seed && prefs.waveArtists?.length ? prefs.waveArtists :
+    automatic.length || seed ? automatic : ['The xx','Flume','ODESZA'];
   const ru = prefs.language === 'ru';
   async function start(remix=false) {
     if (busy) { ref.current?.abort(); return; }
-    if (!artists.length && !seed) { edit(remix?'mix':'set',0,['dawn','dusk']); return; }
     if (!artists.length) {
       Alert.alert(t.wave,ru?'Добавьте треки с исполнителями в избранное':'Like tracks with artists first');
       return;

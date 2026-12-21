@@ -4,8 +4,8 @@ import { backup, type Collection } from './transfer';
 import { File, Paths } from 'expo-file-system';
 import { openDatabaseSync } from 'expo-sqlite';
 import player, { type Song } from '../modules/otofy-player';
-import { profileFrom, tracks, title } from './model';
-import { schema, trimHistory, recentHistory } from './schema';
+import { profileFrom } from './model';
+import { schema, removeDemos, trimHistory, recentHistory } from './schema';
 
 export type ListItem = { id: number; trackId: string; addedAt: number };
 export type Playlist = { id: number; name: string; pinned: number; items: ListItem[] };
@@ -43,15 +43,14 @@ export function initialize(): Settings {
     const p = profileFrom(legacy);
     db.withTransactionSync(() => {
       db.execSync(schema);
-      tracks.forEach(id => insertSong({ id, title: title[id], artist: 'Otofy', album: 'Dawn & Dusk',
-        duration: 16000, bytes: 0, uri: 'asset:///' + id + '.wav', cover: '', added: 0 }, 'demo'));
       saveSettings({ language: p.language, reducedMotion: p.reducedMotion, theme: p.theme, welcome: !legacy });
-      p.liked.forEach((id, i) => run('INSERT INTO likes VALUES (?,?)', id, -i));
-      p.history.forEach((id, i) => run('INSERT INTO history VALUES (?,?,?)', id, id, -i));
     });
   }
   if (db.getFirstSync<{ user_version: number }>('PRAGMA user_version')?.user_version === 1) {
     db.withTransactionSync(() => db.execSync(migration));
+  }
+  if (db.getFirstSync<{ user_version: number }>('PRAGMA user_version')?.user_version === 2) {
+    db.withTransactionSync(() => db.execSync(removeDemos));
   }
   if (owner) db.execSync(cloudSchema);
   return JSON.parse(db.getFirstSync<{value: string}>('SELECT value FROM settings WHERE id=1')!.value);
@@ -104,7 +103,7 @@ export async function collect() {
   const batch: {key: string; id: string; time: number}[] = JSON.parse(await player.history());
   if (original !== db || !batch.length) return;
   db.withTransactionSync(() => {
-    batch.forEach(e => run('INSERT OR IGNORE INTO history VALUES (?,?,?)', e.key, e.id, e.time));
+    batch.forEach(e => run('INSERT OR IGNORE INTO history SELECT ?,?,? WHERE EXISTS (SELECT 1 FROM tracks WHERE id=?)', e.key, e.id, e.time, e.id));
     run(trimHistory);
   });
   await player.acknowledge(batch[batch.length - 1].key);

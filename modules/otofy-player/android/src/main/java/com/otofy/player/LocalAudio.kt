@@ -13,7 +13,6 @@ internal object LocalAudio {
     private val hash = Regex("[a-f0-9]{64}")
 
     fun uri(context: Context, id: String): Uri {
-        if (DemoQueue.tracks.any { it.id == id }) return Uri.parse("asset:///$id.wav")
         if (Regex("LOCAL:audius-[A-Za-z0-9]{3,24}").matches(id)) {
             val track = id.substringAfter("audius-")
             return Uri.parse("https://api.audius.co/v1/tracks/$track/stream")

@@ -12,12 +12,16 @@ PRAGMA user_version=2;
 
 function identity(song: WireTrack) {
   const key = song.sourceId;
-  if (song.source === 'LOCAL' && (/^[0-9a-f]{64}$/.test(key) || key === 'dawn' || key === 'dusk')) return key;
+  if (song.source === 'LOCAL' && /^[0-9a-f]{64}$/.test(key)) return key;
   return song.source + ':' + key;
 }
 
 export function preview(data: Collection, songs: Record<string, Song>, lists: Playlist[],
   known: Set<string>, copy: boolean) {
+  const keep = (song: WireTrack) => !(song.source==='LOCAL' && song.artist==='Otofy' &&
+    (song.sourceId==='dawn' || song.sourceId==='dusk'));
+  data = {...data, likedTracks:data.likedTracks.filter(keep), recents:data.recents.filter(keep),
+    library:data.library.filter(keep), playlists:data.playlists.map(p=>({...p,tracks:p.tracks.filter(keep)}))};
   const tracks = new Map<string, WireTrack>();
   function include(song: WireTrack) {
     const id = identity(song);

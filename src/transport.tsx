@@ -51,6 +51,7 @@ export function Issue() {
 
 export function Mini() {
   const { colors, t, status, ready, toggle, songs } = useOtofy();
+  if (status && !status.id) return <Issue />;
   return <View style={{ marginHorizontal: 8 }}>
     <Issue />
     {status ? <View style={[styles.mini, { backgroundColor: colors.dark ? '#141415' : '#ffffff99', borderColor: colors.dark ? '#ffffff39' : '#fffffffa', boxShadow:colors.dark?undefined:'0px 4px 16px #1423470c' }]}>

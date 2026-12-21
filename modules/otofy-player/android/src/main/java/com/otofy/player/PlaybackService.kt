@@ -83,26 +83,26 @@ class PlaybackService : MediaSessionService() {
             rows = List(list.length()) { i ->
                 val r = list.getJSONArray(i)
                 Entry(r.getInt(0), r.getString(1), r.getString(2), r.getString(3), r.getLong(4), r.optString(5, r.getString(1)))
-            }
+            }.filterNot { it.audioId == "dawn" || it.audioId == "dusk" }
             val keys = rows.map { it.key }.toSet()
             require(rows.isNotEmpty() && keys.size == rows.size)
             serial = keys.max()
             fun ints(key: String) = data.getJSONArray(key).let { a -> List(a.length()) { a.getInt(it) } }
-            order.original = ints("original")
-            order.pending = ints("pending")
+            order.original = ints("original").filter { it in keys }
+            order.pending = ints("pending").filter { it in keys }
             order.shuffled = data.getBoolean("shuffle")
             val index = rows.indexOfFirst { it.key == prefs.getInt("current", -1) }.coerceAtLeast(0)
             player.setMediaItems(rows.map(::media), index,
-                prefs.getLong("position", 0).coerceIn(0, rows[index].duration - 1))
+                if (prefs.getInt("current", -1) in keys) prefs.getLong("position", 0).coerceIn(0, rows[index].duration - 1) else 0)
             player.repeatMode = prefs.getInt("repeat", 0).coerceIn(0, 2)
         }.onFailure {
-            rows = DemoQueue.tracks.map { Entry(++serial, it.id, it.title, "Otofy", DemoQueue.DURATION_MS) }
-            order.original = rows.map { it.key }
+            rows = emptyList()
+            order.original = emptyList()
             order.shuffled = false
             order.pending = emptyList()
-            player.setMediaItems(rows.map(::media), DemoQueue.resumeIndex(prefs.getString("id", null)),
-                DemoQueue.resumePosition(prefs.getLong("position", 0)))
+            player.clearMediaItems()
         }
+        save(true)
         active = this
         networkManager.registerDefaultNetworkCallback(networkListener)
         player.addListener(object : Player.Listener {
@@ -163,6 +163,10 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun save(queue: Boolean = false) {
+        if (rows.isEmpty()) {
+            prefs.edit().remove("queue").remove("current").remove("position").remove("id").apply()
+            return
+        }
         val ended = player.playbackState == Player.STATE_ENDED
         val row = rows.getOrNull(if (ended) 0 else player.currentMediaItemIndex) ?: return
         val edit = prefs.edit().putInt("current", row.key).putString("id", row.id)
@@ -179,10 +183,10 @@ class PlaybackService : MediaSessionService() {
     internal var version = 0
     internal fun snapshot(includeQueue: Boolean): Map<String, Any?> {
         val index = player.currentMediaItemIndex
-        val current = rows[index]
-        val data = mutableMapOf<String, Any?>("id" to current.id, "index" to index,
+        val current = rows.getOrNull(index)
+        val data = mutableMapOf<String, Any?>("id" to (current?.id ?: ""), "index" to index,
             "playing" to player.isPlaying, "buffering" to (player.playbackState == Player.STATE_BUFFERING),
-            "position" to player.currentPosition, "duration" to (player.duration.takeIf { it > 0 } ?: current.duration),
+            "position" to player.currentPosition, "duration" to (player.duration.takeIf { it > 0 } ?: current?.duration ?: 1L),
             "error" to player.playerError?.errorCodeName, "shuffle" to order.shuffled,
             "repeat" to player.repeatMode, "pendingHistory" to (events.length() > 0))
         if (includeQueue) data["queue"] = rows.map { mapOf("key" to it.key, "id" to it.id) }
@@ -205,11 +209,11 @@ class PlaybackService : MediaSessionService() {
                     player.stop()
                     events = JSONArray()
                     prefs.edit().remove("history").apply()
-                    rows = DemoQueue.tracks.map { Entry(++serial, it.id, it.title, "Otofy", DemoQueue.DURATION_MS) }
+                    rows = emptyList()
                     order.original = rows.map { it.key }
                     order.pending = emptyList()
                     order.shuffled = false
-                    player.setMediaItems(rows.map(::media), 0, 0)
+                    player.clearMediaItems()
                 }
                 "set", "mix" -> {
                     require(key in input.indices)
@@ -223,11 +227,11 @@ class PlaybackService : MediaSessionService() {
                 }
                 "soon", "append" -> {
                     val soon = action == "soon"
-                    val pos = order.insert(keys, index, soon)
+                    val pos = if (keys.isEmpty()) 0 else order.insert(keys, index, soon)
                     rows = rows.toMutableList().apply { addAll(pos, input) }
                     val added = input.map { it.key }
                     order.original = order.original + added
-                    if (soon) order.pending = keys.subList(index + 1, pos) + added
+                    if (soon && keys.isNotEmpty()) order.pending = keys.subList(index + 1, pos) + added
                     player.addMediaItems(pos, input.map(::media))
                 }
                 "jump" -> {

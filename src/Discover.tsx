@@ -5,7 +5,7 @@ import { useWave } from './OnlinePanel';
 import { searchSource } from './catalogs';
 import { type Hit, rank } from './online';
 import { durationLabel, rotate } from './mosaic';
-import { Art, Button, Icon, Label, Mosaic, Pill, Primary, SquareButton, s } from './ui';
+import { Button, Icon, Label, Mosaic, Pill, Primary, SquareButton, s } from './ui';
 
 const mixes = {
   weekly:['Discover Weekly','New music picked for you','Новая музыка для вас'],
@@ -115,7 +115,7 @@ export function Shelves({open}:{open:Open}) {
 }
 
 export function Home({open}:{open:Open}) {
-  const {t,liked,edit,setMenu,pick,ready} = useOtofy();
+  const {t,liked,setMenu} = useOtofy();
   return <>
     <Hero/>
     {(['liked','history'] as const).map(key=><Pressable accessibilityRole="button" key={key} onPress={()=>open(key)}
@@ -130,17 +130,6 @@ export function Home({open}:{open:Open}) {
     <Label size={25} weight="heavy" style={{marginTop:4,marginBottom:6}}>{t.forYou}</Label>
     <Pair keys={['weekly','daily']} open={open}/>
     <Shelves open={open}/>
-    <View style={[s.space,{marginTop:20}]}>
-      <Label size={22} weight="heavy">{t.local}</Label>
-      <Button name="add" label={t.files} press={pick}/>
-    </View>
-    <View style={s.row}>
-      {(['dawn','dusk'] as const).map((id,i)=><Pressable key={id} disabled={!ready} testID={'track-'+id}
-        accessibilityRole="button" style={[s.row,s.grow,{gap:10,minHeight:64}]} onLongPress={()=>setMenu(id)}
-        onPress={()=>edit('set',i,['dawn','dusk'])}>
-        <Art id={id} size={48}/><Label weight="bold">{i?'Dusk':'Dawn'}</Label>
-      </Pressable>)}
-    </View>
     <View style={s.space}>
       <Button name="list" label={t.queue} press={()=>setMenu('queue')}/>
       <Pressable onPress={()=>open('songs')} accessibilityRole="button" style={[s.row,{minHeight:48,gap:6}]}>

@@ -19,3 +19,12 @@ PRAGMA user_version=1;
 `;
 export const trimHistory = 'DELETE FROM history WHERE rowid IN (SELECT rowid FROM history ORDER BY time DESC,rowid DESC LIMIT -1 OFFSET 100)';
 export const recentHistory = 'SELECT trackId FROM history ORDER BY time DESC,rowid DESC LIMIT 50';
+
+const demos = "SELECT id FROM tracks WHERE source='demo' AND id IN ('dawn','dusk')";
+export const removeDemos = `
+DELETE FROM likes WHERE trackId IN (${demos});
+DELETE FROM history WHERE trackId IN (${demos});
+DELETE FROM entries WHERE trackId IN (${demos});
+DELETE FROM tracks WHERE id IN (${demos});
+PRAGMA user_version=3;
+`;

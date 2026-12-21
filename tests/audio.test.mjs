@@ -1,20 +1,36 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import demo from '../plugins/demo-audio.js';
+import { DatabaseSync } from 'node:sqlite';
+import { schema, removeDemos } from '../src/schema.ts';
+import { migration, preview } from '../src/importPlan.ts';
 
-test('two distinct 16-second PCM files, mono 16-bit, no clipping', () => {
-  const clips = Object.values(demo.patterns).map(demo.render);
-  assert.equal(clips.length, 2);
-  assert.ok(!clips[0].equals(clips[1]));
-  for (const wav of clips) {
-    assert.equal(wav.toString('ascii', 0, 4), 'RIFF');
-    assert.equal(wav.readUInt32LE(40), wav.length - 44);
-    assert.equal(wav.readUInt32LE(24), 22050);
-    assert.equal(wav.readUInt16LE(22), 1);
-    assert.equal(wav.readUInt16LE(34), 16);
-    assert.equal(wav.length - 44, 16 * 22050 * 2);
-    let peak = 0;
-    for (let i = 44; i < wav.length; i += 2) peak = Math.max(peak, Math.abs(wav.readInt16LE(i)));
-    assert.ok(peak > 1000 && peak < 10000);
+test('upgrade removes only bundled recordings and keeps playlists, user files and likes', () => {
+  const db = new DatabaseSync(':memory:');
+  db.exec('PRAGMA foreign_keys=ON;'+schema+migration);
+  db.exec("INSERT INTO playlists(name) VALUES ('Keep')");
+  for (const [id, source] of [['dawn','demo'], ['dusk','demo'], ['own','file'], ['other','YT']]) {
+    db.prepare("INSERT INTO tracks VALUES (?,?,?,'Dawn','Otofy','',16000,0,'','',0)").run(id,source,id);
+    db.prepare('INSERT INTO entries(playlistId,trackId,position,addedAt) VALUES (1,?,0,1)').run(id);
+    db.prepare('INSERT INTO history VALUES (?,?,1)').run(id,id);
+    db.prepare('INSERT INTO likes VALUES (?,1)').run(id);
   }
+  db.exec(removeDemos);
+  db.exec(removeDemos);
+  assert.equal(db.prepare('SELECT name FROM playlists').get().name,'Keep');
+  for (const table of ['entries','history','likes']) {
+    assert.deepEqual(db.prepare('SELECT trackId FROM '+table+' ORDER BY trackId').all().map(row=>row.trackId),['other','own']);
+  }
+  assert.equal(db.prepare('SELECT count(*) AS n FROM tracks').get().n,2);
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
+  db.close();
+});
+
+test('legacy backup cannot reintroduce a demo through liked tracks or playlists',()=>{
+  const demo={source:'LOCAL',sourceId:'dawn',title:'Dawn',artist:'Otofy'};
+  const user={...demo,sourceId:'a'.repeat(64)};
+  const data={library:[demo],likedTracks:[demo,user],recents:[demo],playlists:[{title:'Keep',tracks:[demo,user]}]};
+  const plan=preview(data,{},[],new Set(),false);
+  assert.deepEqual(plan.likes,[user.sourceId]);
+  assert.deepEqual(plan.rows[0].ids,[user.sourceId]);
+  assert.deepEqual(plan.recent,[]);
 });

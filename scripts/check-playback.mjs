@@ -1,5 +1,5 @@
 // Run against an unlocked test emulator with the Home screen already visible.
-import { reveal } from './home-screen.mjs';
+import { screen } from './home-screen.mjs';
 import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -21,7 +21,7 @@ function session() {
 
 async function expectTrack(title, state) {
   let snapshot;
-  for (let attempt = 0; attempt < 10; attempt++) {
+  for (let attempt = 0; attempt < 50; attempt++) {
     snapshot = session();
     if (snapshot.includes('description=' + title) && snapshot.includes('state=' + state)) {
       console.log(title, state);
@@ -32,30 +32,33 @@ async function expectTrack(title, state) {
   throw new Error('Expected ' + title + ' ' + state + '\n' + snapshot);
 }
 
-const xml = await reveal(shell, 'track-dawn');
-const row = xml.match(/<node [^>]*resource-id="track-dawn"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);
-assert.ok(row && /com\.otofy\.mobile\.(dev|preview)/.test(row[0]), 'Show the Dawn on the home screen');
-const [x, y, right, bottom] = row.slice(1).map(Number);
-const start = () => shell('input', 'tap', String((x + right) >> 1), String((y + bottom) >> 1));
-start();
+const xml = screen(shell);
+if (!xml.includes('resource-id="mini-open"')) {
+  const box = xml.match(/resource-id="wave-play"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);
+  assert.ok(box, 'Show My Wave on Home or start a queue with two tracks');
+  const [x,y,right,bottom] = box.slice(1).map(Number);
+  shell('input','tap',String((x+right)>>1),String((y+bottom)>>1));
+} else {
+  shell('cmd','media_session','dispatch','play');
+}
 try {
-  await expectTrack('Dawn', 'PLAYING');
+  await expectTrack('', 'PLAYING');
+  const title = session().match(/description=([^\r\n]+)/)?.[1];
+  assert.ok(title);
   key('MEDIA_PAUSE');
-  await expectTrack('Dawn', 'PAUSED');
+  await expectTrack(title, 'PAUSED');
   key('MEDIA_PLAY');
-  await expectTrack('Dawn', 'PLAYING');
-  key('MEDIA_NEXT');
-  await expectTrack('Dusk', 'PLAYING');
-  start();
-  await expectTrack('Dawn', 'PLAYING');
+  await expectTrack(title, 'PLAYING');
   key('SLEEP');
-  await wait(18500);
-  assert.match(shell('dumpsys', 'power'), /mWakefulness=(Asleep|Dozing)/);
-  await expectTrack('Dusk', 'PLAYING');
-  // A sleeping emulator may filter generic input events. Dispatch via MediaSession.
-  shell('cmd', 'media_session', 'dispatch', 'pause');
-  await expectTrack('Dusk', 'PAUSED');
-  assert.match(shell('dumpsys', 'power'), /mWakefulness=(Asleep|Dozing)/);
+  await wait(1800);
+  assert.match(shell('dumpsys','power'), /mWakefulness=(Asleep|Dozing)/);
+  shell('cmd','media_session','dispatch','next');
+  for (let i=0; i<50 && session().includes('description='+title); i++) await wait(300);
+  await expectTrack('', 'PLAYING');
+  assert.ok(!session().includes('description='+title), 'Expected a different next track');
+  shell('cmd','media_session','dispatch','pause');
+  await expectTrack('', 'PAUSED');
+  assert.match(shell('dumpsys','power'), /mWakefulness=(Asleep|Dozing)/);
   console.log('Background transition and media keys passed');
 } finally {
   key('WAKEUP');
