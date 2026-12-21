@@ -5,7 +5,7 @@ import java.net.*
 import javax.net.ssl.SSLException
 
 internal enum class FailureStage { YT_PLAYER, YT_PROBE, SC_RESOLVE, YT_RESOLVE }
-internal class StreamFailure(val stage: FailureStage, cause: Throwable? = null, status: String = "") :
+internal class StreamFailure(val stage: FailureStage, cause: Throwable? = null, status: String = "", val denial: Denial? = null) :
     IOException(stage.name, cause) {
     val result = when (status) {
         "LOGIN_REQUIRED", "UNPLAYABLE", "ERROR", "AGE_CHECK_REQUIRED", "LIVE_STREAM_OFFLINE" -> status
@@ -42,3 +42,11 @@ internal fun playbackSource(id: String?) = when {
     id.startsWith("LOCAL:audius-") -> "AUDIUS"
     else -> "FILE"
 }
+
+internal class ResolutionFailure(cause: Throwable, val trace: String, val reasons: List<Denial>) :
+    IOException("YT_RESOLVE", StreamFailure(FailureStage.YT_RESOLVE,cause)) {
+    fun extra(line: String) = ResolutionFailure(cause?.cause ?: this,trace + "\n" + line,reasons)
+}
+
+internal fun resolverTrace(error: Throwable) = generateSequence(error) { it.cause }
+    .filterIsInstance<ResolutionFailure>().firstOrNull()?.let { "\n" + it.trace }.orEmpty()

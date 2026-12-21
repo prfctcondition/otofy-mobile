@@ -2,20 +2,16 @@ package com.otofy.player
 
 import android.net.Uri
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DataSpec
-import androidx.media3.datasource.ResolvingDataSource
 import org.json.JSONObject
 import org.json.JSONArray
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
-import java.util.concurrent.ExecutorCompletionService
 import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 
 // Resolve on Media3 loader threads. Never put temporary URLs in queue snapshots.
 @UnstableApi
-internal object Streams : ResolvingDataSource.Resolver {
+internal object Streams {
     private const val sc = "https://api-v2.soundcloud.com"
     @Volatile private var client: String? = null
 
@@ -54,7 +50,7 @@ internal object Streams : ResolvingDataSource.Resolver {
         }
     }
 
-    private fun read(url: String, body: String? = null, visitor: String? = null): String {
+    private fun read(url: String): String {
         val c = URL(url).openConnection() as HttpURLConnection
         try {
             scope.get()?.let {
@@ -64,101 +60,13 @@ internal object Streams : ResolvingDataSource.Resolver {
             c.connectTimeout = 6000
             c.readTimeout = 9000
             c.setRequestProperty("User-Agent","Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36")
-            if (visitor != null) {
-                c.setRequestProperty("User-Agent","Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15")
-                c.setRequestProperty("X-Goog-Visitor-Id",visitor)
-                c.setRequestProperty("Origin","https://www.youtube.com")
-                c.setRequestProperty("X-Youtube-Client-Name","101")
-                c.setRequestProperty("X-Youtube-Client-Version","1.02")
-            }
-            if (body != null) {
-                c.doOutput = true
-                c.setRequestProperty("Content-Type","application/json")
-                c.outputStream.use { it.write(body.toByteArray()) }
-            }
             if (c.responseCode != 200) throw CatalogHttp(c.responseCode)
             return c.inputStream.bufferedReader().use { it.readText() }
         } finally { scope.get()?.connection = null; c.disconnect() }
     }
 
     private val streams = StreamCache<Pair<Uri,Boolean>> { android.os.SystemClock.elapsedRealtime() }
-    fun invalidate(id: String? = null) = streams.invalidate(id)
-
-    private val resolvers = Executors.newFixedThreadPool(4)
-
-    private fun youtube(id: String): String {
-        val results = ExecutorCompletionService<String?>(resolvers)
-        val failure = java.util.concurrent.atomic.AtomicReference<Throwable>()
-        fun submit(backup: Boolean) = results.submit(java.util.concurrent.Callable {
-            runCatching { youtubeStream(id, backup) }
-                .onFailure { e ->
-                    if (e.catalogStatus() != null) failure.set(e) else failure.compareAndSet(null, e)
-                }.getOrNull()
-        })
-        val primary = submit(false)
-        val early = results.poll(230, TimeUnit.MILLISECONDS)
-        early?.get()?.let { return it }
-        val fallback = submit(true)
-        try {
-            repeat(if (early == null) 2 else 1) {
-                val completed = results.poll(15, TimeUnit.SECONDS) ?: return@repeat
-                completed.get()?.let { return it }
-            }
-            throw StreamFailure(FailureStage.YT_RESOLVE, failure.get() ?: java.net.SocketTimeoutException())
-        } finally {
-            primary.cancel(true)
-            fallback.cancel(true)
-        }
-    }
-
-    private fun youtubeStream(id: String, backup: Boolean): String {
-        require(Regex("[A-Za-z0-9_-]{11}").matches(id))
-        // Same anonymous session bootstrap as youtubei.js 18. Do not retain visitor data.
-        val visitor = if (backup) null else {
-            val bootstrap = read("https://www.youtube.com/sw.js_data")
-            JSONArray(bootstrap.substringAfter(")]}'")).getJSONArray(0)
-            .getJSONArray(2).getJSONArray(0).getJSONArray(0).getString(13)
-        }
-        val clientInfo = JSONObject().put("hl","en")
-        if (backup) clientInfo.put("clientName","IOS").put("clientVersion","20.10.4")
-        else clientInfo.put("clientName","VISIONOS").put("clientVersion","1.02").put("visitorData",visitor)
-        val context = JSONObject().put("client", clientInfo)
-        val payload = JSONObject().put("context",context).put("videoId",id)
-        val data = JSONObject(read("https://www.youtube.com/youtubei/v1/player?prettyPrint=false&alt=json",
-            payload.toString(),visitor))
-        val formats = data.optJSONObject("streamingData")?.optJSONArray("adaptiveFormats")
-            ?: throw StreamFailure(FailureStage.YT_PLAYER, status = data.optJSONObject("playabilityStatus")?.optString("status").orEmpty())
-        val candidates = (0 until formats.length()).map { formats.getJSONObject(it) }
-            .filter { it.optString("mimeType").startsWith("audio/") &&
-                it.optString("url").startsWith("https://") &&
-                Uri.parse(it.optString("url")).host?.endsWith(".googlevideo.com") == true }
-            // Prefer AAC on Android. API 37 can abort in MediaCodec when releasing
-            // an Opus decoder after a long seek. Avoid handing it that format.
-            .filter { android.os.Build.VERSION.SDK_INT != 37 || it.optString("mimeType").startsWith("audio/mp4") }
-            .sortedWith(compareByDescending<JSONObject> { it.optInt("itag") == 140 }
-                .thenByDescending { it.optInt("bitrate") })
-        var probeError: IOException? = null
-        for (format in candidates) {
-            if (Thread.currentThread().isInterrupted) throw IOException("Cancelled")
-            val url = format.getString("url")
-            val length = format.optLong("contentLength",0)
-            // A successful initial range alone can be a short preview.
-            val start = (length - 1024).coerceAtLeast(0)
-            val probe = URL(url).openConnection() as HttpURLConnection
-            try {
-                probe.connectTimeout = 4000
-                probe.readTimeout = 4000
-                probe.setRequestProperty("Range","bytes=" + start + "-" + (start + 1))
-                val code = probe.responseCode
-                if (code in listOf(200,206) && probe.contentType?.startsWith("audio/") == true) return url
-                probeError = if (code in 400..599) CatalogHttp(code) else null
-                if (code == 429) break
-            } catch (e: IOException) {
-                probeError = e
-            } finally { probe.disconnect() }
-        }
-        throw StreamFailure(if (candidates.isEmpty()) FailureStage.YT_PLAYER else FailureStage.YT_PROBE, probeError)
-    }
+    fun invalidate(id: String? = null) { streams.invalidate(id); Youtube.invalidate(id) }
 
     @Synchronized private fun clientId(): String {
         client?.let { return it }
@@ -275,12 +183,4 @@ internal object Streams : ResolvingDataSource.Resolver {
         throw last ?: IOException("No playable SoundCloud stream")
     }
 
-    override fun resolveDataSpec(dataSpec: DataSpec): DataSpec {
-        val uri = dataSpec.uri
-        if (uri.scheme != "otofy") return dataSpec
-        try {
-            val id = requireNotNull(uri.lastPathSegment)
-            return dataSpec.withUri(streams.resolve("YT:$id") { Uri.parse(youtube(id)) to false }.first)
-        } catch (e: Exception) { throw IOException("Stream unavailable",e) }
-    }
 }

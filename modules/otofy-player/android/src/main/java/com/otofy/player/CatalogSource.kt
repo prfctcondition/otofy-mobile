@@ -30,6 +30,7 @@ internal fun Throwable.catalogStatus(): Int? = generateSequence(this) { it.cause
 @UnstableApi
 internal class CatalogLoadPolicy : DefaultLoadErrorHandlingPolicy() {
     override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+        if (resolverTrace(loadErrorInfo.exception).isNotEmpty()) return C.TIME_UNSET
         val code = loadErrorInfo.exception.catalogStatus()
         if (StreamPolicy.retryDelay(code,false,false) != null) return C.TIME_UNSET
         return super.getRetryDelayMsFor(loadErrorInfo)
@@ -41,7 +42,13 @@ internal class CatalogFactory(private val base: MediaSource.Factory, private val
     MediaSource.Factory by base {
     override fun createMediaSource(item: MediaItem): MediaSource {
         val uri = item.localConfiguration?.uri
-        if (uri?.scheme != "otofy" || uri.host != "sc") return base.createMediaSource(item)
+        if (uri?.scheme != "otofy") return base.createMediaSource(item)
+        if (uri.host == "yt") {
+            val source = Youtube.Source(item.localConfiguration?.tag as? Song)
+            val resolver = ResolvingDataSource.Factory(data) { spec -> source.resolve(spec) }
+            return DefaultMediaSourceFactory(resolver).setLoadErrorHandlingPolicy(CatalogLoadPolicy()).createMediaSource(item)
+        }
+        if (uri.host != "sc") return base.createMediaSource(item)
         return CatalogSource(item, data)
     }
 }

@@ -1,7 +1,6 @@
 package com.otofy.player
 
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -57,7 +56,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun media(row: Entry) = MediaItem.Builder().setMediaId(row.key.toString())
-        .setUri(LocalAudio.uri(this, row.audioId))
+        .setUri(LocalAudio.uri(this, row.audioId)).setTag(Song(row.title,row.artist,row.duration))
         .setMediaMetadata(MediaMetadata.Builder().setTitle(row.title).setArtist(row.artist)
             .setArtworkUri(artwork(row)).setAlbumTitle(row.album.ifBlank { null })
             .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC).setIsPlayable(true).build()).build()
@@ -127,7 +126,7 @@ class PlaybackService : MediaSessionService() {
             val remaining = player.duration - player.currentPosition
             if (length >= 500 && remaining in 1..(length + 3500) && blocked != player.currentMediaItem?.mediaId) {
                 val second = overlap ?: runCatching {
-                    val source = ResolvingDataSource.Factory(DefaultDataSource.Factory(this@PlaybackService), Streams)
+                    val source = DefaultDataSource.Factory(this@PlaybackService)
                     val effects = SoundProcessor().apply { sound = processor.sound }
                     ExoPlayer.Builder(this@PlaybackService, SoundRenderers(this@PlaybackService, effects))
                         .setMediaSourceFactory(CatalogFactory(DefaultMediaSourceFactory(source)
@@ -200,7 +199,7 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         events = loadEvents()
-        val sources = ResolvingDataSource.Factory(DefaultDataSource.Factory(this), Streams)
+        val sources = DefaultDataSource.Factory(this)
         runCatching { processor.sound = Sound.parse(prefs.getString("sound","{}")!!) }
         val engine = ExoPlayer.Builder(this, SoundRenderers(this, processor))
             .setLoadControl(DefaultLoadControl.Builder()
@@ -270,7 +269,7 @@ class PlaybackService : MediaSessionService() {
                     "cause=" + playbackCause(error) + " retry=" + (retriedKey != null && retriedKey == row?.key),
                     networkSnapshot(),
                     "positionMs=" + player.currentPosition + " bufferedMs=" + player.bufferedPosition
-                ).joinToString("\n")
+                ).joinToString("\n") + resolverTrace(error)
                 if (row == null) return
                 if (!row.audioId.startsWith("YT:") && !row.audioId.startsWith("SC:")) return
                 Streams.invalidate(row.audioId)
