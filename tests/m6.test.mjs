@@ -70,3 +70,13 @@ test('Cloud replaces a disconnected channel, drops stale events and closes on ba
   cleanup.forEach(f=>f?.());
   assert.equal(timers.size,0);
 });
+
+test('multiword fuzzy queries do not mutate a shared word mask or change catalog order',()=>{
+  const find=indexCatalog(Object.fromEntries(['Night Drive 17','Night Train 42','Day Train 17']
+    .map((title,i)=>[String(i),{title,id:String(i),artist:'',album:''}])));
+  assert.deepEqual(find('Nihgt 17',true),['0']);
+  assert.deepEqual(find('nihgt 42',true),['1']);
+  assert.deepEqual(find('17',true),['0','2']);
+  for(let i=100;i<120;i++) find(String(i),true);
+  assert.deepEqual(find('NIHGT',true),['0','1']);
+});

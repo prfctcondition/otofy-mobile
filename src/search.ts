@@ -31,24 +31,46 @@ export function indexCatalog(songs: Record<string, Song>) {
     id: s.id, text: [s.title, s.artist, s.album].join(' ').toLowerCase(),
   }));
   let tokenRows:string[][] | undefined;
-  const recent=new Map<string,string[]>();
+  // A new keystroke usually changes only the last word. Keep one byte per
+  // row for each of the last twelve words, scoped to this catalog.
+  const recent = new Map<string, Uint8Array>();
+  function matches(word: string) {
+    const hit = recent.get(word);
+    if (hit) return hit;
+    const mask = new Uint8Array(rows.length);
+    const cache = new Map<string, boolean>();
+    const approximate = word.length >= 3 && word.length <= 48;
+    const tokens = approximate ? tokenRows ??= rows.map(r => r.text.split(/\s+/)) : undefined;
+    const distance = word.length <= 4 ? 1 : 2;
+    for (let i = 0; i < rows.length; i++) {
+      if (rows[i].text.includes(word)) {
+        mask[i] = 1;
+      } else if (tokens) {
+        for (const token of tokens[i]) {
+          if (Math.abs(token.length - word.length) > distance) continue;
+          let match = cache.get(token);
+          if (match === undefined) {
+            match = near(word, token);
+            cache.set(token, match);
+          }
+          if (match) { mask[i] = 1; break; }
+        }
+      }
+    }
+    if (recent.size >= 12) recent.delete(recent.keys().next().value!);
+    recent.set(word, mask);
+    return mask;
+  }
   return (query: string, fuzzy = false) => {
     const words = query.toLowerCase().trim().split(/\s+/);
     if (!fuzzy) return rows.filter(r => words.every(w => r.text.includes(w))).map(r => r.id);
-    const key=words.join(' ');
-    const hit=recent.get(key);
-    if (hit) return hit.slice();
-    const tokens=tokenRows ??= rows.map(r=>r.text.split(/\s+/));
-    const checks=words.map(word=>{
-      const cache = new Map<string,boolean>();
-      return (token:string)=>{
-        if (!cache.has(token)) cache.set(token,near(word,token));
-        return cache.get(token)!;
-      };
-    });
-    const result=rows.filter((r,i)=>words.every((word,j)=>r.text.includes(word) || tokens[i].some(checks[j]))).map(r=>r.id);
-    if (recent.size>=12) recent.delete(recent.keys().next().value!);
-    recent.set(key,result);
-    return result.slice();
+    // Intersect in place on a private copy. Avoid retaining unbounded masks for pasted text.
+    const result = matches(words[0]).slice();
+    for (let j = 1; j < words.length; j++) {
+      if (!result.includes(1)) return [];
+      const next = matches(words[j]);
+      for (let i = 0; i < result.length; i++) result[i] &= next[i];
+    }
+    return rows.filter((_, i) => result[i]).map(row => row.id);
   };
 }
