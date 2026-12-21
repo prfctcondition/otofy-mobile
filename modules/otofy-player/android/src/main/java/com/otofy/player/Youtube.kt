@@ -107,7 +107,7 @@ internal object Youtube {
         fun text(request: Request) = send(request) { it.body?.string() ?: throw IOException() }
     }
 
-    private data class Attempt(val profile: Profile, val link: Link?, val error: Exception?, val elapsed: Long)
+    private data class Attempt(val profile: Profile, val link: Link?, val error: Exception?, val elapsed: Long, val fresh: Boolean)
     private fun label(error: Throwable) = playbackCause(error).replace("MEDIA3","FAILED") +
         (error.catalogStatus()?.let { " http=$it" } ?: "") +
         ((error as? StreamFailure)?.denial?.let { " reason=$it" } ?: "")
@@ -119,16 +119,15 @@ internal object Youtube {
         val failed = mutableListOf<Attempt>()
         val start = now()
         var index = 0
-        fun launch() {
-            val profile = order[index++]
+        fun launch(profile: Profile = order[index++], fresh: Boolean = false) {
             val scope = RequestScope()
             active[profile] = scope
             queue.submit(Callable {
                 val began = now()
                 try {
                     val link = stream(scope,net,profile,id)
-                    Attempt(profile,link,null,now()-began)
-                } catch (e: Exception) { Attempt(profile,null,e,now()-began) }
+                    Attempt(profile,link,null,now()-began,fresh)
+                } catch (e: Exception) { Attempt(profile,null,e,now()-began,fresh) }
             })
         }
         try {
@@ -149,10 +148,18 @@ internal object Youtube {
                     return it
                 }
                 failed.add(result)
+                if (result.profile == Profile.VISIONOS && !result.fresh &&
+                    (result.error as? StreamFailure)?.stage == FailureStage.YT_PROBE &&
+                    result.error.catalogStatus() == 403 && now()-start < 10_000) {
+                    if (index == 1) { launch(); launch() }
+                    launch(Profile.VISIONOS,true)
+                    continue
+                }
                 net.health.record(result.profile,false,now())
                 if (result.error?.catalogStatus() == 429) break
             }
-            val trace = failed.map { "yt=" + it.profile + " ms=" + it.elapsed + " " + label(it.error!!) } +
+            val trace = failed.map { "yt=" + it.profile + " ms=" + it.elapsed + " " + label(it.error!!) +
+                (if (it.fresh) " fresh=true" else "") } +
                 active.keys.map { "yt=$it CANCELLED" }
             val reasons = failed.mapNotNull { (it.error as? StreamFailure)?.denial }
             val errors = failed.mapNotNull { it.error }
@@ -188,6 +195,7 @@ internal object Youtube {
             .header("User-Agent",profile.agent).header("X-Youtube-Client-Name",profile.number)
             .header("X-Youtube-Client-Version",profile.version)
         if (visitor != null) request.header("X-Goog-Visitor-Id",visitor.token)
+        if (profile == Profile.VISIONOS) request.header("Origin","https://www.youtube.com")
         val data = JSONObject(scope.text(request.build()))
         val state = data.optJSONObject("playabilityStatus")
         val status = state?.optString("status").orEmpty()
