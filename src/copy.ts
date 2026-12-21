@@ -1,5 +1,10 @@
-export const copy = {
+import { labels } from './locales';
+const base = {
   ru: {
+    stats:'Статистика',sound:'Звук',external:'Импорт и обновление',mono:'Моно',normalize:'Выравнивание громкости',fade:'Кроссфейд',eq:'Эквалайзер',
+    week:'Неделя',month:'30 дней',year:'365 дней',plays:'Прослушивания',peak:'Пик',days:'По дням',hours:'По часам',clearStats:'Очистить статистику',
+    sourceHint:'Вставьте ссылку на публичный плейлист YouTube Music или SoundCloud, трек Spotify или выберите JSON из архива Spotify. Для подбора совпадений названия и исполнители отправляются в YT и SC. Обновление выполняется вручную только на устройстве.',
+    conflict:'Список изменён локально. Сохраним ваш порядок и пропустим удалённые вами треки.',keep:'Только добавить новые',
     similar: 'Искать с учётом опечаток',
     transfer: 'Обмен и перенос', unavailable: 'Недоступно', attach: 'Выбрать файл для этого трека',
     importFile: 'Открыть файл', exportFile: 'Сохранить .oto', enterCode: 'Вставьте код OTO-…',
@@ -44,6 +49,10 @@ export const copy = {
     release: 'Версия для разработки', songCount: (n: number) => n + (n % 100 >= 11 && n % 100 <= 14 ? ' треков' : n % 10 === 1 ? ' трек' : [2,3,4].includes(n % 10) ? ' трека' : ' треков'),
   },
   en: {
+    stats:'Statistics',sound:'Sound',external:'Import & sync',mono:'Mono',normalize:'Level volume',fade:'Crossfade',eq:'Equalizer',
+    week:'Week',month:'30 days',year:'365 days',plays:'Plays',peak:'Peak',days:'By day',hours:'By hour',clearStats:'Clear statistics',
+    sourceHint:'Paste a public YouTube Music or SoundCloud playlist, a Spotify track link or choose Spotify export JSON. Matching sends titles and artists to YT and SC. Sync is manual and one-way to this device.',
+    conflict:'Local changes detected. Keeping local order and skipping tracks you removed.',keep:'Only add new tracks',
     similar: 'Search for similar spellings',
     transfer: 'Share & transfer', unavailable: 'Unavailable', attach: 'Choose a file for this track',
     importFile: 'Open file', exportFile: 'Save .oto', enterCode: 'Paste an OTO-… code',
@@ -87,3 +96,11 @@ export const copy = {
     release: 'Development build', songCount: (n: number) => n + (n === 1 ? ' track' : ' tracks'),
   },
 };
+
+function translate(index:number) {
+  const values=Object.fromEntries(Object.entries(labels).map(([key,row])=>[key,row[index]]));
+  return {...base.en,...values,
+    repeat:[['Aus','Ein Titel','Alle'],['Sin repetir','Una','Todas'],['Sans répétition','Un titre','Tous'],['Desligado','Uma','Todas'],['オフ','1曲','すべて'],['关闭','单曲','全部']][index],
+    songCount:(n:number)=>n+' '+labels.songs[index]};
+}
+export const copy={...base,de:translate(0),es:translate(1),fr:translate(2),pt:translate(3),ja:translate(4),zh:translate(5)};

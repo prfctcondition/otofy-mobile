@@ -85,6 +85,9 @@ export function useCloud(prefs:library.Settings,refresh:()=>void) {
         next = {id:user.id,name:user.username || user.email || 'Otofy',email:user.email,avatarUrl:user.avatarUrl,badge:user.badge,access:session.access_token,refresh:session.refresh_token};
       }
       if (account) enqueue(library.db);
+      await player.command('pause',0);
+      await player.flushTime();
+      await library.collect();
       await player.edit('profile',0,[]);
       library.switchProfile(next?.id || '',prefs);
       try {

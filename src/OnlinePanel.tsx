@@ -1,3 +1,5 @@
+import { router } from 'expo-router';
+import { playlistUrl } from './external';
 import { appendRows, type Cursor } from './pages';
 import { searchPage, searchSource } from './catalogs';
 import { useEffect, useRef, useState } from 'react';
@@ -97,6 +99,8 @@ export function Online({query,change}:{query:string;change:(q:string)=>void}) {
     {active && (!current || current.loading) && <ActivityIndicator color={colors.ink} />}
     {!!current?.errors.length && <View style={s.space}><Label muted style={s.grow}>{current.errors.join(' · ')}</Label>
       <Button name="refresh" label={t.retry} press={() => again(n => n+1)} /></View>}
+    {(playlistUrl(query)||link(query)?.source==='Spotify'&&query.includes('/track/'))&&
+      <Primary icon="sync-outline" label={t.external} press={()=>router.push({pathname:'/external',params:{url:query}})}/>}
     {current?.artist && <Label weight="heavy" size={22}>{current.artist}</Label>}
     {!link(query) && !!artists.length && <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled">
       {artists.map(r=><Pressable key={r.artistUrl} onPress={()=>change(r.artistUrl!)}

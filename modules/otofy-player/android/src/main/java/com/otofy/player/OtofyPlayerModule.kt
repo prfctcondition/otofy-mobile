@@ -117,6 +117,9 @@ class OtofyPlayerModule : Module() {
             checkNotNull(PlaybackService.active).edit(action, key, songs)
             publish()
         }.runOnQueue(Queues.MAIN)
+        AsyncFunction("sound") { json: String -> checkNotNull(PlaybackService.active).configure(json) }.runOnQueue(Queues.MAIN)
+        AsyncFunction("spectrum") { enabled: Boolean -> PlaybackService.active?.spectrum(enabled) ?: emptyList<Double>() }.runOnQueue(Queues.MAIN)
+        AsyncFunction("flushTime") { PlaybackService.active?.flushTime() }.runOnQueue(Queues.MAIN)
         AsyncFunction("history") { PlaybackService.active?.history() ?: "[]" }.runOnQueue(Queues.MAIN)
         AsyncFunction("acknowledge") { key: String ->
             PlaybackService.active?.acknowledge(key)

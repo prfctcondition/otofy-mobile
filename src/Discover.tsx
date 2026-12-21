@@ -1,3 +1,4 @@
+import { MoreMixes } from './Explore';
 import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, Image, Modal, Pressable, ScrollView, TextInput, View, useWindowDimensions } from 'react-native';
 import { useOtofy } from './context';
@@ -111,6 +112,7 @@ export function Shelves({open}:{open:Open}) {
   return <>
     <Label weight="heavy" size={24} style={{marginTop:16,marginBottom:10}}>{t.genres}</Label>
     <Pair keys={['hyperpop','night']} open={open}/>
+    <MoreMixes open={open}/>
   </>;
 }
 
@@ -128,7 +130,7 @@ export function Home({open}:{open:Open}) {
       <Icon name="chevron-forward" size={18}/>
     </Pressable>)}
     <Label size={25} weight="heavy" style={{marginTop:4,marginBottom:6}}>{t.forYou}</Label>
-    <Pair keys={['weekly','daily']} open={open}/>
+    <Pair keys={['weekly','daily']} open={id=>open(id==='daily'?'daily:0':id)}/>
     <Shelves open={open}/>
     <View style={s.space}>
       <Button name="list" label={t.queue} press={()=>setMenu('queue')}/>
@@ -186,7 +188,7 @@ export function Discover({kind,open,back}:{kind:Mix;open:Open;back:()=>void}) {
     const c=new AbortController();
     async function load() {
       setLoading(true);
-      const groups=await Promise.all(seeds.map(async q=>{
+      const groups=await Promise.all(rotate(seeds,attempt).map(async q=>{
         const hits=await searchSource('YT',q,c.signal).catch(()=>[]);
         return rank(q,hits,false).filter(r=>r.id).slice(0,6);
       }));
@@ -221,6 +223,7 @@ export function Discover({kind,open,back}:{kind:Mix;open:Open;back:()=>void}) {
   return <ScrollView contentContainerStyle={s.content}>
     <View style={[s.space,{minHeight:genre?52:48,marginHorizontal:-10}]}>
       <Button name="arrow-back" label={t.back} press={back}/>
+      <Button name="refresh" label={t.retry} press={()=>retry(n=>n+1)}/>
       {genre ? <Button name={prefs.pinnedGenre?'bookmark':'bookmark-outline'} label={prefs.pinnedGenre?t.unpin:t.pin}
         press={()=>setPrefs(p=>({...p,pinnedGenre:!p.pinnedGenre}))}/> :
         <Button name="ellipsis-horizontal" disabled={!tracks.length} label={t.more} press={()=>menu(tracks)}/>}

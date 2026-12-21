@@ -9,7 +9,7 @@ import { schema, removeDemos, trimHistory, recentHistory } from './schema';
 
 export type ListItem = { id: number; trackId: string; addedAt: number };
 export type Playlist = { id: number; name: string; pinned: number; items: ListItem[] };
-export type Settings = { waveArtists?:string[]; pinnedGenre?:boolean; language: 'ru' | 'en'; theme: 'system' | 'dark' | 'light'; reducedMotion: boolean; welcome: boolean };
+export type Settings = { sound?:{bands:number[];mono:boolean;normalize:boolean;fade:number}; pins?:string[]; waveArtists?:string[]; pinnedGenre?:boolean; language: import('./locales').Language; theme: 'system' | 'dark' | 'light'; reducedMotion: boolean; welcome: boolean };
 export let db = openDatabaseSync('otofy.db');
 let owner = '';
 export function switchProfile(id:string, prefs?:Settings) {
@@ -53,6 +53,9 @@ export function initialize(): Settings {
     db.withTransactionSync(() => db.execSync(removeDemos));
   }
   db.execSync('CREATE TABLE IF NOT EXISTS localLyrics (trackId TEXT PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE, body TEXT NOT NULL)');
+  db.execSync(`CREATE TABLE IF NOT EXISTS listening(event TEXT PRIMARY KEY, trackId TEXT NOT NULL, time INTEGER NOT NULL, ms INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS listenTime ON listening(time);
+    CREATE TABLE IF NOT EXISTS externalLists(playlistId INTEGER PRIMARY KEY REFERENCES playlists(id) ON DELETE CASCADE, url TEXT UNIQUE, snapshot TEXT);`);
   if (owner) db.execSync(cloudSchema);
   return JSON.parse(db.getFirstSync<{value: string}>('SELECT value FROM settings WHERE id=1')!.value);
 }
@@ -101,10 +104,13 @@ export const clear = () => run('DELETE FROM history');
 // Acknowledge only committed events. Replaying a batch after process death is idempotent.
 export async function collect() {
   const original = db;
-  const batch: {key: string; id: string; time: number}[] = JSON.parse(await player.history());
+  const batch: {key: string; id: string; time: number; ms?: number}[] = JSON.parse(await player.history());
   if (original !== db || !batch.length) return;
   db.withTransactionSync(() => {
-    batch.forEach(e => run('INSERT OR IGNORE INTO history SELECT ?,?,? WHERE EXISTS (SELECT 1 FROM tracks WHERE id=?)', e.key, e.id, e.time, e.id));
+    for (const e of batch) {
+      if (!e.ms) run('INSERT OR IGNORE INTO history SELECT ?,?,? WHERE EXISTS (SELECT 1 FROM tracks WHERE id=?)', e.key, e.id, e.time, e.id);
+      if (e.ms !== undefined) run('INSERT OR IGNORE INTO listening VALUES (?,?,?,?)',e.key,e.id,e.time,e.ms);
+    }
     run(trimHistory);
   });
   await player.acknowledge(batch[batch.length - 1].key);
@@ -132,7 +138,9 @@ export function exportLibrary() {
 }
 
 export function saveOnline(rows: import('./online').Hit[], ids: string[]) {
-  db.withTransactionSync(() => {
+  db.withTransactionSync(() => insertOnline(rows,ids));
+}
+function insertOnline(rows: import('./online').Hit[], ids: string[]) {
     for (const row of rows) {
       if (!row.id || !row.duration) continue;
       const clean = (s:string) => s.replace(/[\x00-\x1f]/g,' ').trim().slice(0,512);
@@ -140,6 +148,22 @@ export function saveOnline(rows: import('./online').Hit[], ids: string[]) {
         album:'',duration:Math.round(row.duration),bytes:0,uri:'',cover:row.cover || '',added:Date.now()},row.id.split(':')[0]);
       ids.push(row.id);
     }
+}
+
+export function saveExternal(rows:import('./online').Hit[], ids:string[], name:string, local:Playlist|undefined, url:string, snapshot?:string) {
+  db.withTransactionSync(()=>{
+    const remote:string[]=[];
+    insertOnline(rows,remote);
+    const id=local?.id??run('INSERT INTO playlists(name) VALUES (?)',name).lastInsertRowId;
+    if(local){
+      const saved=db.getFirstSync<{snapshot:string}>('SELECT snapshot FROM externalLists WHERE playlistId=? AND url=?',id,url);
+      const current=db.getAllSync<{trackId:string}>('SELECT trackId FROM entries WHERE playlistId=? ORDER BY position',id);
+      if(!saved || saved.snapshot!==snapshot || JSON.stringify(current.map(r=>r.trackId))!==JSON.stringify(local.items.map(i=>i.trackId)))throw Error('Stale playlist');
+      run('DELETE FROM entries WHERE playlistId=?',id);
+    }
+    const now=Date.now();
+    ids.forEach((track,i)=>run('INSERT INTO entries(playlistId,trackId,position,addedAt) VALUES (?,?,?,?)',id,track,i,now));
+    if(url)run('INSERT INTO externalLists VALUES (?,?,?) ON CONFLICT(playlistId) DO UPDATE SET snapshot=excluded.snapshot',id,url,JSON.stringify(remote));
   });
 }
 

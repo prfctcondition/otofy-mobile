@@ -22,6 +22,9 @@ function Root() {
       <Stack.Screen name="settings" />
       <Stack.Screen name="account" />
       <Stack.Screen name="transfer" />
+      <Stack.Screen name="external" />
+      <Stack.Screen name="stats" />
+      <Stack.Screen name="sound" />
     </Stack>
     <ActionSheet />
   </>;

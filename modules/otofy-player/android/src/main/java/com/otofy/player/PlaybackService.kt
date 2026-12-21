@@ -61,9 +61,108 @@ class PlaybackService : MediaSessionService() {
             .setArtworkUri(artwork(row)).setAlbumTitle(row.album.ifBlank { null })
             .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC).setIsPlayable(true).build()).build()
 
+    private val processor = SoundProcessor()
+    private var overlap: ExoPlayer? = null
+    private var overlapId: String? = null
+    private var blocked: String? = null
+    private var stamp = 0L
+    private var listening = ""
+    private var elapsed = 0L
+
+    private fun measure(force: Boolean = false) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (stamp > 0) elapsed += now - stamp
+        val current = if (player.isPlaying) rows.getOrNull(player.currentMediaItemIndex)?.id.orEmpty() else ""
+        if ((force || current != listening || elapsed >= 30000) && elapsed > 0 && listening.isNotEmpty()) {
+            record(listening, elapsed)
+            elapsed = 0
+        }
+        stamp = if (current.isEmpty()) 0 else now
+        listening = current
+    }
+
+    private fun record(id: String, ms: Long) {
+        events.put(JSONObject().put("key", UUID.randomUUID().toString()).put("id", id)
+            .put("time", System.currentTimeMillis()).put("ms", ms))
+        while (events.length() > 1024) events.remove(0)
+        prefs.edit().putString("history", events.toString()).apply()
+    }
+
+    internal fun configure(json: String) {
+        processor.sound = Sound.parse(json)
+        prefs.edit().putString("sound", json).apply()
+        cancelOverlap()
+        schedule()
+    }
+    internal fun spectrum(enabled: Boolean): List<Double> {
+        processor.analyzing = enabled
+        return if (enabled && player.isPlaying) processor.levels.toList() else List(10) { 0.0 }
+    }
+    internal fun flushTime() = measure(true)
+
+    private fun cancelOverlap() {
+        handler.removeCallbacks(fadeTick)
+        overlap?.release()
+        overlap = null
+        overlapId = null
+        if (player.volume != 1f) player.volume = 1f
+    }
+
+    private fun schedule() {
+        handler.removeCallbacks(fadeTick)
+        if (!player.isPlaying || processor.sound.fade == 0 || player.repeatMode == Player.REPEAT_MODE_ONE ||
+            !player.hasNextMediaItem()) {
+            if (overlap != null) cancelOverlap()
+            return
+        }
+        handler.postDelayed(fadeTick, if (overlap == null) 300 else 50)
+    }
+
+    private val fadeTick = object : Runnable {
+        override fun run() {
+            if (!player.isPlaying || player.duration <= 0) return
+            val next = rows.getOrNull(player.nextMediaItemIndex) ?: return
+            val length = minOf(processor.sound.fade * 1000L, player.duration / 2, next.duration / 2)
+            val remaining = player.duration - player.currentPosition
+            if (length >= 500 && remaining in 1..(length + 3500) && blocked != player.currentMediaItem?.mediaId) {
+                val second = overlap ?: runCatching {
+                    val source = ResolvingDataSource.Factory(DefaultDataSource.Factory(this@PlaybackService), Streams)
+                    val effects = SoundProcessor().apply { sound = processor.sound }
+                    ExoPlayer.Builder(this@PlaybackService, SoundRenderers(this@PlaybackService, effects))
+                        .setMediaSourceFactory(CatalogFactory(DefaultMediaSourceFactory(source)
+                            .setLoadErrorHandlingPolicy(CatalogLoadPolicy()), DefaultDataSource.Factory(this@PlaybackService)))
+                        .build().also {
+                            overlap = it
+                            overlapId = next.key.toString()
+                            it.volume = 0f
+                            it.setMediaItem(media(next))
+                            it.prepare()
+                        }
+                }.getOrNull()
+                if (second == null || second.playerError != null || next.key.toString() != overlapId) {
+                    blocked = player.currentMediaItem?.mediaId
+                    cancelOverlap()
+                    return
+                }
+                if (remaining <= length && second.playbackState == Player.STATE_READY) {
+                    if (!second.playWhenReady) second.play()
+                    val fraction = (1f - remaining.toFloat() / length).coerceIn(0f,1f)
+                    second.volume = fraction
+                    player.volume = 1f - fraction
+                } else if (second.playWhenReady) {
+                    blocked = player.currentMediaItem?.mediaId
+                    cancelOverlap()
+                    return
+                }
+            }
+            schedule()
+        }
+    }
+
     private val checkpoint = object : Runnable {
         override fun run() {
             if (player.isPlaying) {
+                measure()
                 save()
                 handler.postDelayed(this, 5000)
             }
@@ -90,7 +189,8 @@ class PlaybackService : MediaSessionService() {
         super.onCreate()
         events = loadEvents()
         val sources = ResolvingDataSource.Factory(DefaultDataSource.Factory(this), Streams)
-        val engine = ExoPlayer.Builder(this)
+        runCatching { processor.sound = Sound.parse(prefs.getString("sound","{}")!!) }
+        val engine = ExoPlayer.Builder(this, SoundRenderers(this, processor))
             .setLoadControl(DefaultLoadControl.Builder()
                 .setBufferDurationsMsForStreaming(20_000, 50_000, 550, 2_500)
                 .setBufferDurationsMsForLocalPlayback(5_000, 20_000, 150, 500)
@@ -175,9 +275,18 @@ class PlaybackService : MediaSessionService() {
                 if (state == Player.STATE_READY) NetworkReport.event()
             }
 
+            override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+                if (reason == Player.DISCONTINUITY_REASON_SEEK) cancelOverlap()
+            }
+
             override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
                 resumeKey = null
                 retriedKey = null
+                blocked = null
+                val advance = if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && item?.mediaId == overlapId)
+                    overlap?.currentPosition ?: 0L else 0L
+                cancelOverlap()
+                if (advance > 0L) player.seekTo(advance)
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) lastPlayed = -1
             }
             override fun onEvents(player: Player, events: Player.Events) {
@@ -188,14 +297,13 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun changed() {
+        measure()
+        schedule()
         val row = rows.getOrNull(player.currentMediaItemIndex) ?: return
         if (player.isPlaying && lastPlayed != row.key) {
             lastPlayed = row.key
             if (row.key in order.pending) order.pending = order.pending.dropWhile { it != row.key }.drop(1)
-            events.put(JSONObject().put("key", UUID.randomUUID().toString()).put("id", row.id)
-                .put("time", System.currentTimeMillis()))
-            while (events.length() > 100) events.remove(0)
-            prefs.edit().putString("history", events.toString()).apply()
+            record(row.id, 0)
         }
         handler.removeCallbacks(checkpoint)
         save()
@@ -250,6 +358,8 @@ class PlaybackService : MediaSessionService() {
         val index = player.currentMediaItemIndex
         val at = rows.indexOfFirst { it.key == key }
         val keys = rows.map { it.key }
+        cancelOverlap()
+        measure(true)
         editing = true
         try {
             when (action) {
@@ -333,6 +443,8 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         Streams.invalidate()
+        measure(true)
+        cancelOverlap()
         active = null
         networkManager.unregisterNetworkCallback(networkListener)
         save(true)

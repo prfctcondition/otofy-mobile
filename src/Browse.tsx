@@ -1,7 +1,10 @@
+import { languages,languageNames } from './locales';
+import { Genres, Scene } from './Explore';
 import { Home, Discover, isMix, CollectionHero, Shelves } from './Discover';
 import { Online, DownloadStatus } from './OnlinePanel';
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useMemo, useState } from 'react';
+import { TabReset } from './TabReset';
+import { useContext, useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, BackHandler, FlatList, Keyboard, Pressable, ScrollView, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useOtofy } from './context';
@@ -55,12 +58,12 @@ function Welcome() {
       <Art id="wave" size={156} />
       <Label size={26} weight="heavy">{t.welcome}</Label>
       <Label muted>{t.intro}</Label>
-      <View style={s.row}>
-        {(['ru','en'] as const).map(language => <Pressable key={language} accessibilityRole="button"
+      <View style={[s.row,{flexWrap:'wrap'}]}>
+        {languages.map(language => <Pressable key={language} accessibilityRole="button"
           style={[s.center, { minHeight: 48, paddingHorizontal: 14, borderRadius: 24,
             backgroundColor: prefs.language === language ? colors.raised : undefined }]}
           onPress={() => setPrefs(p => ({ ...p, language }))}>
-          <Label>{language === 'ru' ? 'Русский' : 'English'}</Label></Pressable>)}
+          <Label>{languageNames[language]}</Label></Pressable>)}
       </View>
       <Chips data={['system','dark','light'] as const} current={prefs.theme}
         change={theme => setPrefs(p => ({ ...p, theme }))} />
@@ -160,6 +163,10 @@ function Catalog({ page, groups, open, group, back }: {
             press={()=>setMenu({ids:[],create:true})}/>
         </>}
       </View>
+      {!group && page==='library' && <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{gap:10,paddingBottom:8}}>
+        <Primary icon="stats-chart-outline" testID="stats" label={t.stats} press={()=>router.navigate('/stats')}/>
+        <Primary icon="sync-outline" testID="external" label={t.external} press={()=>router.navigate('/external')}/>
+      </ScrollView>}
       {group && <CollectionHero name={group.name} count={group.ids.length}
         duration={group.ids.reduce((n,id)=>n+songs[id].duration,0)} disabled={!ready||!playable}
         play={()=>edit('set',0,ids)} mix={()=>edit('mix',0,ids)}
@@ -244,7 +251,8 @@ function Catalog({ page, groups, open, group, back }: {
 
 export function Browse({ page }: { page: Page }) {
   const { cloud } = useOtofy();
-  return <ProfileBrowse key={cloud.profile || 'guest'} page={page} />;
+  const reset = useContext(TabReset)[page === 'home' ? 'index' : page] ?? 0;
+  return <ProfileBrowse key={(cloud.profile || 'guest') + ':' + reset} page={page} />;
 }
 
 function ProfileBrowse({ page }: { page: Page }) {
@@ -255,7 +263,7 @@ function ProfileBrowse({ page }: { page: Page }) {
     const result: Group[] = [
       { key: 'songs', name: t.songs, ids: all, category: 'all' },
       { key: 'liked', name: t.liked, ids: liked, category: 'lists' },
-      { key: 'downloads', name: t.downloads, ids: all.filter(id => id.startsWith('LOCAL:audius-') && songs[id].audioId), category: 'lists' },
+      { key: 'downloads', name: t.downloads, ids: all.filter(id => !!songs[id].audioId || songs[id].source === 'file' && !!songs[id].uri), category: 'lists' },
       { key: 'history', name: t.history, ids: history, category: 'lists' },
     ];
     for (const list of lists) {
@@ -276,7 +284,7 @@ function ProfileBrowse({ page }: { page: Page }) {
     return result;
   }, [songs, lists, liked, history, t]);
   const group = groups.find(g => g.key === key);
-  const back = useCallback(()=>setKey(key==='sugar'||key==='glitch'?'hyperpop':''),[key]);
+  const back = useCallback(()=>setKey(key.startsWith('genre:')?'genres':key==='sugar'||key==='glitch'?'hyperpop':''),[key]);
   useFocusEffect(useCallback(() => {
     if (!key) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => { back(); return true; });
@@ -296,6 +304,8 @@ function ProfileBrowse({ page }: { page: Page }) {
           <Home open={open} />
         </ScrollView> : <Catalog page={page} open={open} groups={groups} back={back} />}
         </View>
+        {key==='genres' && <View style={{position:'absolute',inset:0}}><Genres open={open} back={back}/></View>}
+        {/^(genre|daily|mood):/.test(key) && <View style={{position:'absolute',inset:0}}><Scene key={key} id={key} back={back}/></View>}
         {isMix(key) && <View style={{position:'absolute',inset:0}}>
           <Discover key={key} kind={key} open={open} back={back}/>
         </View>}

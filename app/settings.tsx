@@ -1,4 +1,5 @@
 import Constants from 'expo-constants';
+import { languages,languageNames } from '../src/locales';
 import { router } from 'expo-router';
 import { useMemo, type ReactNode } from 'react';
 import { Alert, Image, Pressable, ScrollView, StyleSheet, Switch, View, useWindowDimensions } from 'react-native';
@@ -17,9 +18,9 @@ function Group({title,children}:{title:string;children:ReactNode}) {
   </View>;
 }
 
-function Row({icon,label,onPress,hint,disabled}:{icon:Glyph;label:string;onPress:()=>void;hint?:string;disabled?:boolean}) {
+function Row({icon,label,onPress,hint,disabled,testID}:{testID?:string;icon:Glyph;label:string;onPress:()=>void;hint?:string;disabled?:boolean}) {
   const {colors}=useOtofy();
-  return <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress}
+  return <Pressable testID={testID} accessibilityRole="button" disabled={disabled} onPress={onPress}
     style={({pressed})=>[s.row,styles.row,{opacity:pressed||disabled ? .5 : 1}]}>
     <Icon name={icon} size={21}/><View style={s.grow}>
       <Label weight="bold" size={15}>{label}</Label>
@@ -90,19 +91,22 @@ export default function Settings() {
           </View>
         </Group>
         <Group title={t.language}>
-          <View style={[{gap:6,paddingVertical:6,flexDirection:stacked?'column':'row'}]}>
-            {(['ru','en'] as const).map(language=>{
+          <View style={[{gap:6,paddingVertical:6,flexDirection:'row',flexWrap:'wrap'}]}>
+            {languages.map(language=>{
               const checked=prefs.language===language;
               return <Pressable key={language} testID={'language-'+language} accessibilityRole="radio" accessibilityState={{checked}}
                 onPress={()=>setPrefs(p=>({...p,language}))} style={[s.row,s.center,{backgroundColor:checked?tint:'transparent',
-                  flex:stacked?undefined:1,minHeight:48,gap:6,borderRadius:14}]}>
+                  flexGrow:1,paddingHorizontal:10,minHeight:48,gap:6,borderRadius:14}]}>
                 {checked && <Icon name="checkmark" size={17} color={accent}/>}
-                <Label weight="bold" size={15} style={{color:checked?accent:colors.ink}}>{language==='ru'?'Русский':'English'}</Label>
+                <Label weight="bold" size={15} style={{color:checked?accent:colors.ink}}>{languageNames[language]}</Label>
               </Pressable>;
             })}
           </View>
         </Group>
         <Group title={t.library}>
+          <Row testID="sound" icon="options-outline" label={t.sound} onPress={()=>router.navigate('/sound')}/>
+          <Row icon="stats-chart-outline" label={t.stats} onPress={()=>router.navigate('/stats')}/>
+          <Row icon="sync-outline" label={t.external} onPress={()=>router.navigate('/external')}/>
           <Row icon="folder-open-outline" label={ru?'Импорт с устройства':'Import from device'} disabled={busy}
             hint={t.songCount(Object.keys(songs).length)+' · '+(usage/1048576).toFixed(1)+' MB'} onPress={pick}/>
           <Row icon="swap-horizontal" label={t.transfer} onPress={()=>router.navigate('/transfer')}/>
@@ -112,7 +116,7 @@ export default function Settings() {
         </Group>
         <View style={[s.center,s.row,{gap:8,marginTop:24}]}>
           <Image source={require('../assets/otofy.png')} style={{width:24,height:24}}/>
-          <Label muted size={13} weight="bold">Otofy · {Constants.nativeAppVersion} ({Constants.nativeBuildVersion})</Label>
+          <Label muted size={13} weight="bold">Otofy {Constants.expoConfig?.android?.package?.split('.').pop()} · {Constants.nativeAppVersion} ({Constants.nativeBuildVersion})</Label>
         </View>
       </ScrollView>
     </SafeAreaView>

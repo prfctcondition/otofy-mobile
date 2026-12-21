@@ -63,11 +63,11 @@ async function scPage(text:string,direct:boolean,offset:number,signal:AbortSigna
 }
 
 const cache = new Map<string,{time:number;page:Page}>();
-export async function searchPage(source:Source,query:string,signal:AbortSignal,raw=false,cursor?:Cursor):Promise<Page> {
+export async function searchPage(source:Source,query:string,signal:AbortSignal,raw=false,cursor?:Cursor,fresh=false):Promise<Page> {
   const direct = link(query);
   const key = source+(source==='YT' && raw ? ':raw:' : ':')+(direct ? query : query.toLowerCase());
   if (signal.aborted) throw Error('Cancelled');
-  const old = !cursor && cache.get(key);
+  const old = !fresh && !cursor && cache.get(key);
   if (old && Date.now()-old.time<300000) return old.page;
   const c = new AbortController();
   const stop = () => c.abort();

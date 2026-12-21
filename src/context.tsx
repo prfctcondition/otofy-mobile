@@ -50,6 +50,10 @@ function useSession(fontsReady: boolean) {
   }
   useEffect(() => { queueMicrotask(() => write(() => db.saveSettings(prefs))); }, [prefs]);
 
+  const connected = !!status && !failure;
+  useEffect(() => {
+    if (connected && prefs.sound) player.sound(JSON.stringify(prefs.sound)).catch(()=>setSaveError(true));
+  }, [connected, prefs.sound]);
   function connect() {
     player.connect().catch(() => setFailure(true));
   }

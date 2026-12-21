@@ -1,4 +1,5 @@
 import { Tabs } from 'expo-router/js-tabs';
+import { TabReset } from '../../src/TabReset';
 import { useEffect, useState } from 'react';
 import { Keyboard, Pressable, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -16,12 +17,13 @@ export default function Navigation() {
     const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboardY(undefined));
     return () => { show.remove(); hide.remove(); };
   }, []);
+  const [reset, setReset] = useState<Record<string, number>>({});
   const items = [
     { name: 'index', title: t.home, icon: 'home', outline: 'home-outline' },
     { name: 'search', title: t.search, icon: 'search', outline: 'search-outline' },
     { name: 'library', title: t.library, icon: 'library', outline: 'library-outline' },
   ] as const;
-  return <Tabs backBehavior="history" screenOptions={{ headerShown: false }}
+  return <TabReset.Provider value={reset}><Tabs backBehavior="history" screenOptions={{ headerShown: false }}
     tabBar={({ state, emitter, navigateToTab }) => prefs.welcome ? null : (
       <View style={{ paddingBottom: keyboardY ? Math.max(0, height - keyboardY) : insets.bottom, backgroundColor: colors.bg, paddingTop: 4, backgroundImage:colors.dark ? undefined : 'linear-gradient(115deg, #eef2f7, #e9edfa)' }}>
         <Mini />
@@ -35,7 +37,11 @@ export default function Navigation() {
               style={[s.center, s.grow, { minHeight: 56, gap: 2, paddingVertical: 4 }]}
               onPress={() => {
                 const event = emitter.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
-                if (!active && !event.defaultPrevented) navigateToTab(route.key);
+                if (event.defaultPrevented) return;
+                if (active) {
+                  Keyboard.dismiss();
+                  setReset(old => ({ ...old, [route.name]: (old[route.name] ?? 0) + 1 }));
+                } else navigateToTab(route.key);
               }}>
               <Icon size={22} name={active ? item.icon : item.outline} color={active ? colors.ink : colors.muted} />
               <Label muted={!active} size={12} weight={active ? 'bold' : 'regular'}>{item.title}</Label>
@@ -45,5 +51,5 @@ export default function Navigation() {
       </View>
     )}>
     {items.map(item => <Tabs.Screen key={item.name} name={item.name} options={{ title: item.title }} />)}
-  </Tabs>;
+  </Tabs></TabReset.Provider>;
 }
