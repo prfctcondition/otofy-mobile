@@ -20,7 +20,10 @@ export type Edit = 'profile' | 'set' | 'mix' | 'soon' | 'append' | 'jump' | 'up'
 
 declare class OtofyPlayer extends NativeModule<Events> {
   avatar(uri:string): Promise<string>;
-  soundCloud(query:string, direct:boolean): Promise<string>;
+  soundCloud(query:string, direct:boolean, offset:number, key:string): Promise<string>;
+  cancelSearch(key:string): void;
+  soundCloudDownload(id:string): Promise<string>;
+  networkReport(): string;
   connect(): Promise<void>;
   command(action: Action, value: number): Promise<void>;
   readTransfer(uri: string): Promise<string>;

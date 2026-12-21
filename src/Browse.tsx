@@ -1,5 +1,5 @@
 import { Home, Discover, isMix, CollectionHero, Shelves } from './Discover';
-import { Online } from './OnlinePanel';
+import { Online, DownloadStatus } from './OnlinePanel';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, BackHandler, FlatList, Keyboard, Pressable, ScrollView, TextInput, View } from 'react-native';
@@ -164,13 +164,13 @@ function Catalog({ page, groups, open, group, back }: {
         duration={group.ids.reduce((n,id)=>n+songs[id].duration,0)} disabled={!ready||!playable}
         play={()=>edit('set',0,ids)} mix={()=>edit('mix',0,ids)}
         download={()=>{
-          const available=[...new Set(ids)].filter(id=>id.startsWith('LOCAL:audius-') && !songs[id].audioId);
+          const available=[...new Set(ids)].filter(id=>(id.startsWith('LOCAL:audius-') || id.startsWith('SC:')) && !songs[id].audioId);
           if (!available.length) {
             Alert.alert(t.downloads,prefs.language==='ru'?'Нет доступных для загрузки треков. Локальные файлы уже на устройстве.':'No eligible downloads. Local files are already on this device.');
             return;
           }
           if (job) { Alert.alert(job); return; }
-          void download(available.map(id=>({id,source:'Audius',title:songs[id].title,artist:songs[id].artist,
+          void download(available.map(id=>({id,source:id.startsWith('SC:')?'SC':'Audius',title:songs[id].title,artist:songs[id].artist,
             duration:songs[id].duration,cover:songs[id].cover,url:'',downloads:true})));
         }}>
         {size=><Art id={group.key} ids={group.ids} size={size}/>}
@@ -191,8 +191,9 @@ function Catalog({ page, groups, open, group, back }: {
           <Mosaic kind="hyperpop" size={48}/>
           <Label weight="bold" style={s.grow}>Hyperpop</Label><Icon name="bookmark"/>
         </Pressable>}
+      <DownloadStatus />
       {(!group || tools || !!query) && <Filter value={query} change={q => { setQuery(q); setFuzzy(false); select(null); }} />}
-      {!group && page === 'search' && <Online query={query.trim()} />}
+      {!group && page === 'search' && <Online query={query.trim()} change={setQuery} />}
       {!group && page==='search' && !query && <Shelves open={open}/>}
       {fuzzy && <View style={s.space}><Label muted>{t.similar}</Label>
         <Button name="close" label={t.reset} press={() => { setFuzzy(false); select(null); }} />

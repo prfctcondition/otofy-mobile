@@ -104,7 +104,12 @@ class OtofyPlayerModule : Module() {
         AsyncFunction("avatar") { uri: String ->
             encodeAvatar(requireNotNull(appContext.reactContext).contentResolver, android.net.Uri.parse(uri))
         }
-        AsyncFunction("soundCloud") { query: String, direct: Boolean -> Streams.search(query,direct) }
+        AsyncFunction("soundCloud") { query: String, direct: Boolean, offset: Int, key: String, promise: expo.modules.kotlin.Promise ->
+            Streams.search(query,direct,offset,key,promise)
+        }
+        Function("cancelSearch") { key: String -> Streams.cancel(key) }
+        AsyncFunction("soundCloudDownload") { id: String -> Streams.download(id) }
+        Function("networkReport") { NetworkReport.report() }
         AsyncFunction("importAudio") { source: String, name: String ->
             LocalAudio.read(requireNotNull(appContext.reactContext), source, name)
         }

@@ -1,7 +1,7 @@
 export type Source = 'YT' | 'SC' | 'Audius';
 export type Hit = {
   source: Source | 'Spotify'; title: string; artist: string; url: string;
-  id?: string; duration?: number; downloads?: boolean; plays?: number; cover?: string; genre?: string;
+  id?: string; artistUrl?:string; duration?: number; downloads?: boolean; plays?: number; cover?: string; genre?: string;
 };
 const norm = (s: string) => s.toLowerCase().normalize('NFKC').replace(/['’\x60]/g,'').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
 function tokens(text: string, query = true) {

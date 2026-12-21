@@ -1,3 +1,4 @@
+import { DownloadBatch } from './downloads';
 import { useCloud } from './cloud';
 import { getDocumentAsync } from 'expo-document-picker';
 import * as files from 'expo-file-system/legacy';
@@ -136,35 +137,26 @@ function useSession(fontsReady: boolean) {
     });
   }
   const [job,setJob] = useState('');
-  const downloading = useRef<AbortController|null>(null);
+  const downloading = useRef<DownloadBatch|null>(null);
   const [paused,setPaused] = useState(false);
-  const gate = useRef<{wait:Promise<void>; resume:()=>void}|null>(null);
-  function resumeJob() {
-    gate.current?.resume();
-    gate.current = null;
-    setPaused(false);
-  }
-  function pauseJob() {
-    if (gate.current) return resumeJob();
-    let resume!: () => void;
-    const wait = new Promise<void>(resolve => { resume = resolve; });
-    gate.current = { wait,resume };
-    setPaused(true);
-  }
-  function cancelJob() { downloading.current?.abort(); resumeJob(); }
+  function pauseJob() { setPaused(downloading.current?.toggle() ?? false); }
+  function cancelJob() { downloading.current?.cancel(); setPaused(false); }
   async function download(rows:Hit[]) {
     if (downloading.current) return;
-    const c = downloading.current = new AbortController();
+    const c = downloading.current = new DownloadBatch();
+    const target = db.db;
+    let signIn = false;
     let failed = 0;
     try {
       for (const [i,row] of rows.entries()) {
-        if (gate.current) await gate.current.wait;
-        if (c.signal.aborted) break;
+        if (!await c.ready() || target !== db.db) break;
+        if (signIn && row.id?.startsWith('SC:')) continue;
         setJob(t.downloads+' · '+(i+1)+'/'+rows.length);
         const file = files.cacheDirectory+'otofy-'+Date.now()+'.part';
         try {
-          const url = await allowed(row.id!,c.signal);
+          const url = row.id?.startsWith('SC:') ? await player.soundCloudDownload(row.id.slice(3)) : await allowed(row.id!,c.signal);
           if (c.signal.aborted) break;
+          if (!url) { signIn = true; continue; }
           const task = files.createDownloadResumable(url,file);
           const stop = () => { task.cancelAsync().catch(() => {}); };
           c.signal.addEventListener('abort',stop);
@@ -172,14 +164,20 @@ function useSession(fontsReady: boolean) {
           if (c.signal.aborted) break;
           if (!result || result.status !== 200) throw Error();
           const local = await player.importAudio(file,row.title);
+          if (c.signal.aborted || target !== db.db) break;
           remember([row]);
           db.link(row.id!,local);
           refresh();
         } catch { if (!c.signal.aborted) failed++; }
         finally { await files.deleteAsync(file,{idempotent:true}).catch(() => {}); }
       }
-      if (failed) Alert.alert(t.downloads,t.failed+' · '+failed);
-    } finally { downloading.current = null; resumeJob(); setJob(''); }
+      if (!c.signal.aborted && target === db.db && (signIn || failed)) {
+        const reason = prefs.language==='ru' ?
+          'Для скачивания SoundCloud требует вход на сайте сервиса. Вход в Otofy Cloud его не заменяет.' :
+          'SoundCloud requires sign-in on its website for downloads. Otofy Cloud sign-in is separate.';
+        Alert.alert(t.downloads,[signIn && reason,failed && t.failed+' · '+failed].filter(Boolean).join('\n'));
+      }
+    } finally { downloading.current = null; setPaused(false); setJob(''); }
   }
   function toggle() { send(status?.playing ? 'pause' : 'play'); }
   function like(id: string) {

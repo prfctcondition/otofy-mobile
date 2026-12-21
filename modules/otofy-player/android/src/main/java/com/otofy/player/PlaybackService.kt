@@ -1,6 +1,5 @@
 package com.otofy.player
 
-import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -40,7 +39,6 @@ class PlaybackService : MediaSessionService() {
     private var rows = listOf<Entry>()
     private fun media(row: Entry) = MediaItem.Builder().setMediaId(row.key.toString())
         .setUri(LocalAudio.uri(this, row.audioId))
-        .apply { if (row.audioId.startsWith("SC:")) setMimeType(MimeTypes.APPLICATION_M3U8) }
         .setMediaMetadata(MediaMetadata.Builder().setTitle(row.title).setArtist(row.artist)
             .setIsPlayable(true).build()).build()
 
@@ -72,7 +70,8 @@ class PlaybackService : MediaSessionService() {
         events = loadEvents()
         val sources = ResolvingDataSource.Factory(DefaultDataSource.Factory(this), Streams)
         val engine = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(sources))
+            .setMediaSourceFactory(CatalogFactory(DefaultMediaSourceFactory(sources)
+                .setLoadErrorHandlingPolicy(CatalogLoadPolicy()), DefaultDataSource.Factory(this)))
             .setAudioAttributes(AudioAttributes.DEFAULT, true)
             .setHandleAudioBecomingNoisy(true).setWakeMode(C.WAKE_MODE_LOCAL).build()
         engine.setPreloadConfiguration(ExoPlayer.PreloadConfiguration(5_000_000L))
@@ -115,16 +114,25 @@ class PlaybackService : MediaSessionService() {
                     error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
                     networkManager.activeNetwork == null
                 if (networkError) resumeKey = row.key
-                if (retriedKey == row.key || networkManager.activeNetwork == null) return
-                val response = generateSequence<Throwable>(error) { it.cause }
-                    .filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
-                if (!networkError && response?.responseCode !in setOf(401, 403, 410)) return
+                val code = error.catalogStatus()
+                NetworkReport.event(code ?: error.errorCode)
+                if (networkManager.activeNetwork == null) return
+                val delay = StreamPolicy.retryDelay(code,networkError,retriedKey == row.key) ?: return
                 retriedKey = row.key
                 // Reopen the stable catalog URI at the same position, resolving a fresh stream once.
-                handler.post {
+                handler.postDelayed({
                     if (active === this@PlaybackService && player.currentMediaItem?.mediaId == row.key.toString()
-                        && player.playerError === error) player.prepare()
-                }
+                        && player.playerError === error && player.playWhenReady) {
+                        val position = player.currentPosition
+                        player.seekTo(position)
+                        player.prepare()
+                    }
+                }, delay)
+            }
+
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_BUFFERING) NetworkReport.begin(rows.getOrNull(player.currentMediaItemIndex)?.audioId)
+                if (state == Player.STATE_READY) NetworkReport.event()
             }
 
             override fun onMediaItemTransition(item: MediaItem?, reason: Int) {

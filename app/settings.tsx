@@ -1,5 +1,6 @@
 import { router } from 'expo-router';
-import { Pressable, ScrollView, Switch, View } from 'react-native';
+import player from '../modules/otofy-player';
+import { Alert, Pressable, ScrollView, Switch, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Issue } from '../src/transport';
 import { useOtofy } from '../src/context';
@@ -54,6 +55,11 @@ export default function Settings() {
             onValueChange={reducedMotion => setPrefs(p => ({ ...p, reducedMotion }))} />
         </View>
         <Primary label={t.transfer} icon="swap-horizontal" press={() => router.navigate('/transfer')} />
+        <Primary icon="pulse-outline" label={prefs.language==='ru'?'Сетевой отчёт':'Network report'} press={()=>{
+          const ru = prefs.language==='ru';
+          Alert.alert(ru?'Буферизация и трафик приложения':'Buffering and app traffic',
+            player.networkReport() || (ru?'Запустите трек из сети':'Play an online track'));
+        }}/>
         <Heading>{t.space}</Heading>
         <Label muted style={{ marginBottom: 16 }}>{t.songCount(Object.keys(songs).length)} · {(Object.values(songs).reduce((n, item) => n + item.bytes, 0) / 1048576).toFixed(1)} MB</Label>
         <Primary label={t.files} icon="folder-open-outline" press={pick} disabled={busy} />

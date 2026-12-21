@@ -16,10 +16,11 @@ export function Lyrics({id}:{id:string}) {
   for (let i=0; i<lines.length && lines[i].at<=position; i++) {
     if (lines[i].at >= 0) current = i;
   }
+  const offsets = useRef<number[]>([]);
   const ru = prefs.language === 'ru';
   useEffect(() => () => scope.current?.abort(),[]);
   useEffect(() => {
-    if (!manual && current >= 0) scroll.current?.scrollTo({y:Math.max(0,current*64-96)});
+    if (!manual && current >= 0) scroll.current?.scrollTo({y:Math.max(0,(offsets.current[current] ?? current*64)-96)});
   },[current,manual]);
   async function load() {
     scope.current?.abort();
@@ -34,13 +35,14 @@ export function Lyrics({id}:{id:string}) {
       if (c.signal.aborted) return;
       const timed = lrc(match && Math.abs(match.duration-song.duration/1000)<5 ? match.syncedLyrics || '' : '');
       const rows = timed.length ? timed : (match?.plainLyrics || '').split('\n').filter(Boolean).map(text => ({text,at:-1}));
+      offsets.current = [];
       set(rows); pause(false); show(rows.length?'':t.noResults);
     } catch { if (!c.signal.aborted) show(t.retry); }
   }
   return <View style={{gap:8}}>
     <Primary icon="musical-notes" press={load} label={lines.length?t.back:message || (ru?'Текст · LRCLIB':'Lyrics · LRCLIB')} />
     {!!lines.length && <ScrollView nestedScrollEnabled ref={scroll} style={{height:256}} onScrollBeginDrag={() => pause(true)}>
-      {lines.map(({at,text},i) => <Pressable key={i} style={{minHeight:64,justifyContent:'center'}}
+      {lines.map(({at,text},i) => <Pressable key={i} onLayout={e=>{ offsets.current[i] = e.nativeEvent.layout.y; }} style={{minHeight:64,justifyContent:'center'}}
         disabled={at<0} onPress={() => { send('seek',at); pause(false); }}>
         <Label muted={at>=0 && current!==i} weight={current===i?'bold':'regular'}>{text}</Label>
       </Pressable>)}

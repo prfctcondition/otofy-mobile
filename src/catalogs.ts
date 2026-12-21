@@ -1,37 +1,17 @@
 import player from '../modules/otofy-player';
 import { describe, link, lookup, type Hit, type Source } from './online';
 
-type Renderer = {
-  playlistItemData?: {videoId:string};
-  flexColumns?: {musicResponsiveListItemFlexColumnRenderer:{text:{runs:{text:string}[]}}}[];
-  thumbnail?: {musicThumbnailRenderer:{thumbnail:{thumbnails:{url:string}[]}}};
-};
+import { musicPage, type Cursor, type Page } from './pages';
 
-async function music(query:string,signal:AbortSignal):Promise<Hit[]> {
-  const res = await fetch('https://music.youtube.com/youtubei/v1/search?prettyPrint=false',{
+async function requestMusic(kind:'search'|'browse',params:Record<string,string>,signal:AbortSignal):Promise<Page> {
+  const res = await fetch('https://music.youtube.com/youtubei/v1/'+kind+'?prettyPrint=false',{
     signal, method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({context:{client:{clientName:'WEB_REMIX',clientVersion:'1.20250915.03.00',hl:'en'}},
-      query,params:'EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D'})
+    body:JSON.stringify({context:{client:{clientName:'WEB_REMIX',clientVersion:'1.20250915.03.00',hl:'en'}},...params})
   });
   if (!res.ok) throw Error('HTTP '+res.status);
-  const data = await res.json();
-  const sections = data.contents?.tabbedSearchResultsRenderer?.tabs?.[0]?.tabRenderer?.content?.sectionListRenderer?.contents || [];
-  const rows: Hit[] = [];
-  for (const section of sections) for (const item of section.musicShelfRenderer?.contents || []) {
-    const row:Renderer = item.musicResponsiveListItemRenderer || {};
-    const id = row.playlistItemData?.videoId;
-    const columns = row.flexColumns?.map(c => c.musicResponsiveListItemFlexColumnRenderer.text.runs.map(r => r.text));
-    const title = columns?.[0]?.[0], artist = columns?.[1]?.[0] || '';
-    const clock = columns?.[1]?.find(s=>/^\d+(:\d\d){1,2}$/.test(s));
-    if (!id || !/^[\w-]{11}$/.test(id) || !title || !clock) continue;
-    const duration = clock.split(':').reduce((n,v)=>60*n+Number(v),0)*1000;
-    const cover = row.thumbnail?.musicThumbnailRenderer.thumbnail.thumbnails.slice(-1)[0]?.url;
-    rows.push({source:'YT',id:'YT:'+id,title,artist,duration,cover,url:'https://music.youtube.com/watch?v='+id});
-  }
-  return rows;
+  return musicPage(await res.text(),kind);
 }
 
-// Bound each provider independently, including native calls that cannot be aborted.
 async function bounded<T>(signal: AbortSignal, ms: number, task: (signal: AbortSignal) => Promise<T>) {
   if (signal.aborted) throw Error('Cancelled');
   const controller = new AbortController();
@@ -49,89 +29,92 @@ async function bounded<T>(signal: AbortSignal, ms: number, task: (signal: AbortS
   }
 }
 
-async function youtubeCollection(url: string, signal: AbortSignal): Promise<Hit[] | undefined> {
-  if (/[?&]v=[\w-]{11}/.test(url)) return;
-  const playlist = url.match(/[?&]list=([\w-]+)/)?.[1];
-  const channel = url.match(/\/(?:channel|browse)\/([\w-]+)/)?.[1];
-  const handle = url.match(/\/(@[^/?#]+)/)?.[1];
-  if (handle) return youtubeSearch(decodeURIComponent(handle),signal,false);
-  const browseId = playlist ? 'VL'+playlist : channel;
-  if (!browseId) return;
-  const response = await fetch('https://music.youtube.com/youtubei/v1/browse?prettyPrint=false', {
-    signal, method:'POST', headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({context:{client:{clientName:'WEB_REMIX',clientVersion:'1.20250915.03.00',hl:'en'}},browseId})
-  });
-  if (!response.ok) throw Error('HTTP '+response.status);
-  const tracks = new Map<string,Hit>();
-  JSON.parse(await response.text(), (key,row) => {
-    if (key !== 'musicResponsiveListItemRenderer') return row;
-    const id = row.playlistItemData?.videoId || row.overlay?.musicItemThumbnailOverlayRenderer?.content?.musicPlayButtonRenderer?.playNavigationEndpoint?.watchEndpoint?.videoId;
-    const columns = row.flexColumns?.map((column:NonNullable<Renderer['flexColumns']>[number]) =>
-      column.musicResponsiveListItemFlexColumnRenderer?.text?.runs?.[0]?.text);
-    const clock = row.fixedColumns?.[0]?.musicResponsiveListItemFixedColumnRenderer?.text?.runs?.[0]?.text;
-    if (id && /^[\w-]{11}$/.test(id) && columns?.[0] && !tracks.has(id)) {
-      const duration = clock?.split(':').reduce((n:number,v:string)=>60*n+Number(v),0)*1000 || 1;
-      tracks.set(id,{source:'YT',id:'YT:'+id,title:columns[0],artist:columns[1] || '',duration,
-        cover:'https://i.ytimg.com/vi/'+id+'/hqdefault.jpg',url:'https://music.youtube.com/watch?v='+id});
-    }
-    return row;
-  });
-  return [...tracks.values()];
-}
-
-async function youtubeSearch(query: string, signal: AbortSignal, raw: boolean) {
-  const songs = bounded(signal, 7500, child => music(query, child)).catch(() => []);
-  const videos = () => bounded(signal, 5000, child => lookup('YT', query, child));
-  if (!raw) {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const slow = new Promise<null>(resolve => { timer = setTimeout(()=>resolve(null),2800); });
-    const first = await Promise.race([songs,slow]);
-    clearTimeout(timer);
-    if (first?.length) return first;
-    const fallback = videos();
-    if (first) return fallback;
-    // Keep a slow first connection alive while the fallback runs.
-    const fromMusic = songs.then(rows => rows.length ? rows : fallback);
-    return Promise.race([fromMusic, fallback.catch(()=>fromMusic)]);
+async function youtubeSearch(query: string, signal: AbortSignal, raw: boolean):Promise<Page> {
+  const songs = bounded(signal,7500,child=>requestMusic('search',{
+    query,params:'EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D'
+  },child)).catch((error:Error)=>({rows:[] as Hit[],error}));
+  const videos = async () => ({rows:await bounded(signal,5000,child=>lookup('YT',query,child))});
+  if (raw) {
+    const [page,extra] = await Promise.all([songs,videos().catch(()=>({rows:[]}))]);
+    if ('error' in page && !extra.rows.length) throw page.error;
+    const ids = new Set(page.rows.map(r=>r.id));
+    return {...page,rows:[...page.rows,...extra.rows.filter(r=>!ids.has(r.id))]};
   }
-  const [musicRows, videoRows] = await Promise.all([songs, videos().catch(() => [])]);
-  const seen = new Set(musicRows.map(row => row.id));
-  return [...musicRows, ...videoRows.filter(row => row.id && !seen.has(row.id))];
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const slow = new Promise<null>(resolve => { timer = setTimeout(()=>resolve(null),2800); });
+  const first = await Promise.race([songs,slow]);
+  clearTimeout(timer);
+  if (first?.rows.length) return first;
+  const fallback = videos();
+  if (first) return fallback;
+  const fromMusic = songs.then(page => page.rows.length ? page : fallback);
+  return Promise.race([fromMusic, fallback.catch(()=>fromMusic)]);
 }
 
-const cache = new Map<string,{time:number;rows:Hit[]}>();
-export async function searchSource(source:Source,query:string,signal:AbortSignal,raw=false):Promise<Hit[]> {
+let serial = 0;
+async function scPage(text:string,direct:boolean,offset:number,signal:AbortSignal):Promise<Page> {
+  const key = String(++serial);
+  const cancel = ()=>player.cancelSearch(key);
+  signal.addEventListener('abort',cancel);
+  try {
+    const data = JSON.parse(await player.soundCloud(text,direct,offset,key));
+    return {rows:data.rows,artist:data.artist,next:data.more ? {kind:'sc',offset:data.offset} : undefined};
+  } finally { signal.removeEventListener('abort',cancel); }
+}
+
+const cache = new Map<string,{time:number;page:Page}>();
+export async function searchPage(source:Source,query:string,signal:AbortSignal,raw=false,cursor?:Cursor):Promise<Page> {
   const direct = link(query);
   const key = source+(source==='YT' && raw ? ':raw:' : ':')+(direct ? query : query.toLowerCase());
-  const old = cache.get(key);
-  if (old && Date.now()-old.time<300000) return old.rows;
+  if (signal.aborted) throw Error('Cancelled');
+  const old = !cursor && cache.get(key);
+  if (old && Date.now()-old.time<300000) return old.page;
   const c = new AbortController();
   const stop = () => c.abort();
-  if (signal.aborted) throw Error('Cancelled');
   signal.addEventListener('abort',stop);
   const timer = setTimeout(stop, direct ? 10000 : 14000);
   try {
-    let rows:Hit[];
+    if (cursor && cursor.kind!=='sc') return await requestMusic(cursor.kind,{continuation:cursor.token},c.signal);
+    let page:Page;
     if (source==='SC') {
-      rows = JSON.parse(await bounded(c.signal, direct ? 10000 : 9000, () => player.soundCloud(direct?.url || query,!!direct)));
+      page = await bounded(c.signal,direct ? 10000 : 9000,child=>scPage(direct?.url || query,!!direct,cursor?.offset || 0,child));
     } else if (source==='YT' && direct) {
-      const collection = await youtubeCollection(direct.url,c.signal);
-      if (collection?.length) return collection;
+      const playlist = direct.url.match(/[?&]list=([\w-]+)/)?.[1];
+      const channel = direct.url.match(/\/(?:channel|browse)\/([\w-]+)/)?.[1];
+      const handle = direct.url.match(/\/(@[^/?#]+)/)?.[1];
+      if (handle) {
+        const resolved = await fetch('https://www.youtube.com/youtubei/v1/navigation/resolve_url?prettyPrint=false',{
+          signal:c.signal,method:'POST',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({context:{client:{clientName:'WEB',clientVersion:'2.20250915.01.00'}},
+            url:'https://www.youtube.com/'+handle})
+        }).then(r=>r.json()).then(data=>data.endpoint?.browseEndpoint?.browseId).catch(()=>null);
+        if (resolved && /^UC[\w-]+$/.test(resolved)) {
+          const artist = await requestMusic('browse',{browseId:resolved},c.signal).catch(()=>null);
+          if (artist?.rows.length) return artist;
+        }
+        return await youtubeSearch(decodeURIComponent(handle).slice(1),c.signal,false);
+      }
+      const browseId = playlist ? 'VL'+playlist : channel;
+      if (browseId && !/[?&]v=/.test(direct.url)) return await requestMusic('browse',{browseId},c.signal);
       const hit = await describe(direct,c.signal).catch(()=>direct);
       const id = direct.url.match(/(?:[?&]v=|youtu\.be\/|\/shorts\/|\/embed\/)([\w-]{11})(?:[?&#/]|$)/)?.[1];
-      if (!id) return [hit];
+      if (!id) return {rows:[hit]};
       const info = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false',{
         signal:c.signal,method:'POST',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({context:{client:{clientName:'IOS',clientVersion:'20.10.4',hl:'en'}},videoId:id})
       }).then(r=>r.json()).then(r=>r.videoDetails).catch(()=>null);
-      rows = [{...hit,id:'YT:'+id,duration:Number(info?.lengthSeconds)*1000 || 1,
-        title:info?.title || hit.title,artist:info?.author || hit.artist,cover:'https://i.ytimg.com/vi/'+id+'/hqdefault.jpg'}];
+      page = {rows:[{...hit,id:'YT:'+id,duration:Number(info?.lengthSeconds)*1000 || 1,
+        title:info?.title || hit.title,artist:info?.author || hit.artist,cover:'https://i.ytimg.com/vi/'+id+'/hqdefault.jpg'}]};
     } else if (source==='YT') {
-      rows = await youtubeSearch(query, c.signal, raw);
-    } else return lookup(source,query,signal);
+      page = await youtubeSearch(query, c.signal, raw);
+    } else return {rows:await lookup(source,query,signal)};
     if (c.signal.aborted) throw Error('Cancelled');
     if (cache.size>=80) cache.delete(cache.keys().next().value!);
-    if (rows.length) cache.set(key,{time:Date.now(),rows});
-    return rows;
+    if (!cursor && page.rows.length) cache.set(key,{time:Date.now(),page});
+    return page;
   } finally { clearTimeout(timer); signal.removeEventListener('abort',stop); }
+}
+
+export async function searchSource(source:Source,query:string,signal:AbortSignal,raw=false):Promise<Hit[]> {
+  return (await searchPage(source,query,signal,raw)).rows;
 }
