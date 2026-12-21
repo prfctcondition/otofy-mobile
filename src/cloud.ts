@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { toByteArray } from 'base64-js';
 import { AppState } from 'react-native';
 import * as secure from 'expo-secure-store';
 import { exchange, enqueue, state } from './cloudData';
@@ -7,7 +8,7 @@ import player from '../modules/otofy-player';
 
 const base = 'https://otofy-cloud.otofy.workers.dev/v1/';
 const key = 'otofy.account.v1';
-type Account = {id:string;name:string;email?:string;avatarUrl?:string;access:string;refresh:string};
+type Account = {id:string;name:string;email?:string;avatarUrl?:string;badge?:string;access:string;refresh:string};
 type AuthResult = 'signed_in' | 'confirm_email';
 class CloudError extends Error {
   constructor(readonly status:number, readonly code:string) {
@@ -24,14 +25,18 @@ try {
   }
 } catch { /* Leave guest data available if Android cannot unlock the session. */ }
 
+type ProfileEdit = { username: string } | { avatar: Uint8Array } | { removeAvatar: true };
+
 async function call(path:string,body?:object,token?:string) {
+  const avatar = body instanceof Uint8Array;
+  const remove = path==='profile/avatar' && !avatar;
   const abort = new AbortController();
   const timer = setTimeout(()=>abort.abort(),20000);
   try {
     const result = await fetch(base+path,{
-      method:body?'POST':'GET',signal:abort.signal,
-      headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},
-      body:body ? JSON.stringify(body) : undefined
+      method:remove?'DELETE':body?'POST':'GET',signal:abort.signal,
+      headers:{'Content-Type':avatar?'image/webp':'application/json',...(token?{Authorization:'Bearer '+token}:{})},
+      body:avatar ? body.buffer as ArrayBuffer : body ? JSON.stringify(body) : undefined
     });
     const data = await result.json().catch(()=>null);
     if (!result.ok) throw new CloudError(result.status,data?.error_code || data?.code || '');
@@ -44,6 +49,8 @@ export function useCloud(prefs:library.Settings,refresh:()=>void) {
   const [account,setAccount] = useState(initial);
   const [loading,setLoading] = useState(false);
   const [error,setError] = useState('');
+  const [connected,setConnected] = useState(false);
+  const [pendingChanges,setPendingChanges] = useState(false);
   const [last,setLast] = useState('');
   const lock = useRef(false);
   const wake = useRef<()=>void>(()=>{});
@@ -74,7 +81,7 @@ export function useCloud(prefs:library.Settings,refresh:()=>void) {
         if (!session.access_token) throw Error('Login failed');
         const user = await call('auth/me',undefined,session.access_token);
         if (!user.id) throw Error('Missing profile');
-        next = {id:user.id,name:user.username || user.email || 'Otofy',email:user.email,avatarUrl:user.avatarUrl,access:session.access_token,refresh:session.refresh_token};
+        next = {id:user.id,name:user.username || user.email || 'Otofy',email:user.email,avatarUrl:user.avatarUrl,badge:user.badge,access:session.access_token,refresh:session.refresh_token};
       }
       if (account) enqueue(library.db);
       await player.edit('profile',0,[]);
@@ -86,11 +93,11 @@ export function useCloud(prefs:library.Settings,refresh:()=>void) {
         library.switchProfile(account?.id || '',prefs);
         throw e;
       }
-      initial=next; setAccount(next); setLast(''); refresh();
+      initial=next; setAccount(next); setPendingChanges(false); setConnected(false); setLast(''); refresh();
       return next ? 'signed_in' : undefined;
     },Boolean(email));
   }
-  const sync = () => run(async()=>{
+  const update = (edit?:ProfileEdit) => run(async()=>{
     if (!account) return;
     const db = library.db;
     let active = account;
@@ -106,15 +113,34 @@ export function useCloud(prefs:library.Settings,refresh:()=>void) {
         return call(path,body,active.access);
       }
     }
+    if (edit) {
+      if ('username' in edit) await authenticated('profile/username',edit);
+      else await authenticated('profile/avatar','avatar' in edit ? edit.avatar : undefined);
+    }
     const result = await exchange(db,authenticated);
-    if (result==='pending') { wake.current(); return; }
+    if (result==='pending') { setPendingChanges(true); wake.current(); return; }
     if (result==='changed') refresh();
+    setPendingChanges(false);
     setLast(new Date().toLocaleTimeString());
+    const profile = await authenticated('auth/me');
+    if (profile.id !== active.id) throw Error('Profile mismatch');
+    const badge = ['creator','crimson'].includes(profile.badge) ? profile.badge : undefined;
+    const updated = {...active, name:profile.username || profile.email || 'Otofy', email:profile.email,
+      avatarUrl:profile.avatarUrl || undefined, badge};
+    if (JSON.stringify(active)!==JSON.stringify(updated)) {
+      await secure.setItemAsync(key,JSON.stringify(updated));
+      initial=updated;
+      setAccount(updated);
+    }
+    return true;
   });
+  const sync = () => update();
+
   const latest = useRef(sync);
   useEffect(()=>{latest.current=sync;});
+  const access = account?.access;
   useEffect(()=>{
-    if (!account) return;
+    if (!access) return;
     let pending: ReturnType<typeof setTimeout>;
     const schedule = () => {
       clearTimeout(pending);
@@ -130,19 +156,31 @@ export function useCloud(prefs:library.Settings,refresh:()=>void) {
     let retry: ReturnType<typeof setTimeout>;
     let closed=false;
     function connect() {
-      if (!account || closed) return;
+      if (!access || closed) return;
       socket = new Socket(base.replace('https:','wss:')+'sync/ws?device=mobile&deviceId='+device,[],
-        {headers:{Authorization:'Bearer '+account.access}});
+        {headers:{Authorization:'Bearer '+access}});
+      socket.onopen=()=>{ if (!closed) { setConnected(true); schedule(); } };
       socket.onmessage=e=>{
         try { if (JSON.parse(e.data).type==='sync:updated') schedule(); } catch { /* Ignore unknown frames. */ }
       };
-      socket.onclose=()=>{if(!closed) retry=setTimeout(connect,30000);};
+      socket.onclose=()=>{if(!closed) { setConnected(false); retry=setTimeout(connect,5000); }};
     }
     connect();
     return ()=>{
       closed=true; socket?.close(); listener.remove(); clearTimeout(pending); clearTimeout(retry);
       clearInterval(interval); wake.current=()=>{};
     };
-  },[account]);
-  return {profile:account?.id,name:account?.name,email:account?.email,avatarUrl:account?.avatarUrl,loading,error,clearError:()=>setError(''),last,change,sync,dirty:()=>wake.current()};
+  },[access]);
+  async function uploadAvatar(uri:string) {
+    try {
+      const encoded=await player.avatar(uri);
+      if (initial?.id!==account?.id) return;
+      if (lock.current) {
+        setError(ru?'Дождитесь завершения синхронизации и повторите выбор фото.':'Finish syncing and select the image again.');
+        return;
+      }
+      return update({avatar:toByteArray(encoded)});
+    } catch { setError(ru?'Не удалось обработать фото':'Could not process image'); }
+  }
+  return {connected,pendingChanges,update,uploadAvatar,badge:account?.badge,profile:account?.id,name:account?.name,email:account?.email,avatarUrl:account?.avatarUrl,loading,error,clearError:()=>setError(''),last,change,sync,dirty:()=>{if(account){setPendingChanges(true);wake.current();}}};
 }

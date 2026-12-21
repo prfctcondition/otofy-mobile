@@ -56,3 +56,20 @@ test('desktop token coverage handles apostrophes, repeated words and full-width 
   assert.deepEqual(rank('spring time', [unrelated], false), [unrelated]);
   assert.deepEqual(rank('ring artist', [unrelated], false), []);
 });
+
+test('merge duplicate catalog IDs without collapsing different sources',()=>{
+  const song={artist:'Artist',title:'Song',id:'YT:abcdefghijk'};
+  const other={...song,id:'SC:123'};
+  assert.deepEqual(rank('Song',[song,{...song},other],true),[song,other]);
+});
+
+test('artist and title outrank a reupload and karaoke for a plain text search',()=>{
+  const reupload={artist:'samuelsmith',title:'Skrillex bangarang'};
+  const cover={artist:"Singer's Edge Karaoke",title:'Bangarang (Originally Performed by Skrillex)'};
+  const official={artist:'Skrillex',title:'Bangarang (feat. Sirah)'};
+  const rows=[reupload,cover,official];
+  for (const q of ['Skrillex Bangarang','Bangarang Skrillex','Skrillex - Bangarang']) {
+    assert.equal(rank(q,rows,false)[0],official);
+  }
+  assert.ok(rank('Bangarang karaoke',rows,false).includes(cover));
+});

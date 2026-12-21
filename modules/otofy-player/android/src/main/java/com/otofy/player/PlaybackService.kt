@@ -4,6 +4,8 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Handler
 import android.os.Looper
 import androidx.media3.common.*
@@ -51,6 +53,20 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    private val networkManager by lazy { getSystemService(ConnectivityManager::class.java) }
+    private var resumeKey: Int? = null
+    private val networkListener = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            handler.post {
+                if (active !== this@PlaybackService) return@post
+                val key = resumeKey ?: return@post
+                resumeKey = null
+                if (player.currentMediaItem?.mediaId == key.toString() && player.playerError != null &&
+                    player.playWhenReady) player.prepare()
+            }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         events = loadEvents()
@@ -59,6 +75,7 @@ class PlaybackService : MediaSessionService() {
             .setMediaSourceFactory(DefaultMediaSourceFactory(sources))
             .setAudioAttributes(AudioAttributes.DEFAULT, true)
             .setHandleAudioBecomingNoisy(true).setWakeMode(C.WAKE_MODE_LOCAL).build()
+        engine.setPreloadConfiguration(ExoPlayer.PreloadConfiguration(5_000_000L))
         session = MediaSession.Builder(this, engine).build()
         runCatching {
             val data = JSONObject(requireNotNull(prefs.getString("queue", null)))
@@ -87,15 +104,21 @@ class PlaybackService : MediaSessionService() {
                 DemoQueue.resumePosition(prefs.getLong("position", 0)))
         }
         active = this
+        networkManager.registerDefaultNetworkCallback(networkListener)
         player.addListener(object : Player.Listener {
             private var retriedKey: Int? = null
 
             override fun onPlayerError(error: PlaybackException) {
                 val row = rows.getOrNull(player.currentMediaItemIndex) ?: return
-                if (retriedKey == row.key || !(row.audioId.startsWith("YT:") || row.audioId.startsWith("SC:"))) return
+                if (!row.audioId.startsWith("YT:") && !row.audioId.startsWith("SC:")) return
+                val networkError = error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
+                    networkManager.activeNetwork == null
+                if (networkError) resumeKey = row.key
+                if (retriedKey == row.key || networkManager.activeNetwork == null) return
                 val response = generateSequence<Throwable>(error) { it.cause }
                     .filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
-                if (response?.responseCode !in setOf(401, 403, 410)) return
+                if (!networkError && response?.responseCode !in setOf(401, 403, 410)) return
                 retriedKey = row.key
                 // Reopen the stable catalog URI at the same position, resolving a fresh stream once.
                 handler.post {
@@ -105,10 +128,12 @@ class PlaybackService : MediaSessionService() {
             }
 
             override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
+                resumeKey = null
                 retriedKey = null
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) lastPlayed = -1
             }
             override fun onEvents(player: Player, events: Player.Events) {
+                if (player.isPlaying) resumeKey = null
                 if (!editing) changed()
             }
         })
@@ -254,6 +279,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         active = null
+        networkManager.unregisterNetworkCallback(networkListener)
         save(true)
         handler.removeCallbacksAndMessages(null)
         val engine = player

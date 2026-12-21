@@ -105,6 +105,9 @@ export function applyDelta(db:DB,d:Delta) {
         db.runSync('INSERT INTO cloud_lists VALUES (?,?)',row.lastInsertRowId,p.clientId);
       }
     }
+    // A delta can assign the same position to concurrent additions. Resolve ties
+    // identically on every device while preserving repeated local occurrences.
+    const touched = new Set<number>();
     for (const m of d.playlistTracks) {
       const id = db.getFirstSync<{local:string}>('SELECT local FROM cloud_tracks WHERE remote=?',String(m.trackId))?.local;
       if (!id) continue;
@@ -115,11 +118,19 @@ export function applyDelta(db:DB,d:Delta) {
       } else {
         const list = local(m.playlistClientId);
         if (!list) continue;
+        touched.add(list);
         if (m.deletedAt) db.runSync('DELETE FROM entries WHERE playlistId=? AND trackId=?',list,id);
         else if (!db.runSync('UPDATE entries SET position=? WHERE playlistId=? AND trackId=?',m.position||0,list,id).changes) {
           db.runSync('INSERT INTO entries(playlistId,trackId,position,addedAt) VALUES (?,?,?,?)',list,id,m.position||0,stamp);
         }
       }
+    }
+    for (const list of touched) {
+      const collisions = db.getFirstSync('SELECT 1 FROM entries WHERE playlistId=? GROUP BY position HAVING count(*)>1 LIMIT 1',list);
+      if (!collisions) continue;
+      const ordered = db.getAllSync<{id:number}>(
+        'SELECT id FROM entries WHERE playlistId=? ORDER BY position,trackId,id',list);
+      ordered.forEach(({id},index)=>db.runSync('UPDATE entries SET position=? WHERE id=?',index,id));
     }
     db.runSync('UPDATE cloud_state SET revision=?,snapshot=? WHERE id=1',d.currentRev,JSON.stringify(snapshot(db)));
   });

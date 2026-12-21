@@ -132,3 +132,15 @@ test('first upload splits at 200, keeps the unconfirmed tail and never exports a
   assert.equal(state(a).revision,202);
   assert.deepEqual(a.ops(),[]);
 });
+
+test('simultaneous additions converge regardless of delta order',()=>{
+  const results = [open(),open()].map((db,index)=>{
+    const rows = delta.playlistTracks.slice(0,2).map(row=>({...row,position:0}));
+    applyDelta(db,{...delta,playlistTracks:index ? rows.reverse() : rows});
+    enqueue(db);
+    assert.deepEqual(db.ops(),[]);
+    return db.getAllSync('SELECT trackId,position FROM entries ORDER BY position');
+  });
+  assert.deepEqual(results[0],results[1]);
+  assert.deepEqual(results[0].map(row=>row.position),[0,1]);
+});

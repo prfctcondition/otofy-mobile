@@ -49,12 +49,50 @@ async function bounded<T>(signal: AbortSignal, ms: number, task: (signal: AbortS
   }
 }
 
+async function youtubeCollection(url: string, signal: AbortSignal): Promise<Hit[] | undefined> {
+  if (/[?&]v=[\w-]{11}/.test(url)) return;
+  const playlist = url.match(/[?&]list=([\w-]+)/)?.[1];
+  const channel = url.match(/\/(?:channel|browse)\/([\w-]+)/)?.[1];
+  const handle = url.match(/\/(@[^/?#]+)/)?.[1];
+  if (handle) return youtubeSearch(decodeURIComponent(handle),signal,false);
+  const browseId = playlist ? 'VL'+playlist : channel;
+  if (!browseId) return;
+  const response = await fetch('https://music.youtube.com/youtubei/v1/browse?prettyPrint=false', {
+    signal, method:'POST', headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({context:{client:{clientName:'WEB_REMIX',clientVersion:'1.20250915.03.00',hl:'en'}},browseId})
+  });
+  if (!response.ok) throw Error('HTTP '+response.status);
+  const tracks = new Map<string,Hit>();
+  JSON.parse(await response.text(), (key,row) => {
+    if (key !== 'musicResponsiveListItemRenderer') return row;
+    const id = row.playlistItemData?.videoId || row.overlay?.musicItemThumbnailOverlayRenderer?.content?.musicPlayButtonRenderer?.playNavigationEndpoint?.watchEndpoint?.videoId;
+    const columns = row.flexColumns?.map((column:NonNullable<Renderer['flexColumns']>[number]) =>
+      column.musicResponsiveListItemFlexColumnRenderer?.text?.runs?.[0]?.text);
+    const clock = row.fixedColumns?.[0]?.musicResponsiveListItemFixedColumnRenderer?.text?.runs?.[0]?.text;
+    if (id && /^[\w-]{11}$/.test(id) && columns?.[0] && !tracks.has(id)) {
+      const duration = clock?.split(':').reduce((n:number,v:string)=>60*n+Number(v),0)*1000 || 1;
+      tracks.set(id,{source:'YT',id:'YT:'+id,title:columns[0],artist:columns[1] || '',duration,
+        cover:'https://i.ytimg.com/vi/'+id+'/hqdefault.jpg',url:'https://music.youtube.com/watch?v='+id});
+    }
+    return row;
+  });
+  return [...tracks.values()];
+}
+
 async function youtubeSearch(query: string, signal: AbortSignal, raw: boolean) {
-  const songs = bounded(signal, 2800, child => music(query, child)).catch(() => []);
-  const videos = () => bounded(signal, 2000, child => lookup('YT', query, child));
+  const songs = bounded(signal, 7500, child => music(query, child)).catch(() => []);
+  const videos = () => bounded(signal, 5000, child => lookup('YT', query, child));
   if (!raw) {
-    const rows = await songs;
-    return rows.length ? rows : videos();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const slow = new Promise<null>(resolve => { timer = setTimeout(()=>resolve(null),2800); });
+    const first = await Promise.race([songs,slow]);
+    clearTimeout(timer);
+    if (first?.length) return first;
+    const fallback = videos();
+    if (first) return fallback;
+    // Keep a slow first connection alive while the fallback runs.
+    const fromMusic = songs.then(rows => rows.length ? rows : fallback);
+    return Promise.race([fromMusic, fallback.catch(()=>fromMusic)]);
   }
   const [musicRows, videoRows] = await Promise.all([songs, videos().catch(() => [])]);
   const seen = new Set(musicRows.map(row => row.id));
@@ -71,12 +109,14 @@ export async function searchSource(source:Source,query:string,signal:AbortSignal
   const stop = () => c.abort();
   if (signal.aborted) throw Error('Cancelled');
   signal.addEventListener('abort',stop);
-  const timer = setTimeout(stop, direct ? 5000 : 12000);
+  const timer = setTimeout(stop, direct ? 10000 : 14000);
   try {
     let rows:Hit[];
     if (source==='SC') {
-      rows = JSON.parse(await bounded(c.signal, direct ? 5000 : 2800, () => player.soundCloud(direct?.url || query,!!direct)));
+      rows = JSON.parse(await bounded(c.signal, direct ? 10000 : 9000, () => player.soundCloud(direct?.url || query,!!direct)));
     } else if (source==='YT' && direct) {
+      const collection = await youtubeCollection(direct.url,c.signal);
+      if (collection?.length) return collection;
       const hit = await describe(direct,c.signal).catch(()=>direct);
       const id = direct.url.match(/(?:[?&]v=|youtu\.be\/|\/shorts\/|\/embed\/)([\w-]{11})(?:[?&#/]|$)/)?.[1];
       if (!id) return [hit];

@@ -9,6 +9,9 @@ import org.json.JSONArray
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.ExecutorCompletionService
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 // Resolve on Media3 loader threads. Never put temporary URLs in queue snapshots.
 @UnstableApi
@@ -39,14 +42,41 @@ internal object Streams : ResolvingDataSource.Resolver {
         } finally { c.disconnect() }
     }
 
+    private val resolvers = Executors.newFixedThreadPool(4)
+
     private fun youtube(id: String): String {
+        val results = ExecutorCompletionService<String?>(resolvers)
+        fun submit(backup: Boolean) = results.submit(java.util.concurrent.Callable {
+            runCatching { youtubeStream(id, backup) }.getOrNull()
+        })
+        val primary = submit(false)
+        val early = results.poll(450, TimeUnit.MILLISECONDS)
+        early?.get()?.let { return it }
+        val fallback = submit(true)
+        try {
+            repeat(if (early == null) 2 else 1) {
+                val completed = results.poll(15, TimeUnit.SECONDS) ?: return@repeat
+                completed.get()?.let { return it }
+            }
+            throw IOException("No verified YouTube stream")
+        } finally {
+            primary.cancel(true)
+            fallback.cancel(true)
+        }
+    }
+
+    private fun youtubeStream(id: String, backup: Boolean): String {
         require(Regex("[A-Za-z0-9_-]{11}").matches(id))
         // Same anonymous session bootstrap as youtubei.js 18. Do not retain visitor data.
-        val bootstrap = read("https://www.youtube.com/sw.js_data")
-        val visitor = JSONArray(bootstrap.substringAfter(")]}'")).getJSONArray(0)
+        val visitor = if (backup) null else {
+            val bootstrap = read("https://www.youtube.com/sw.js_data")
+            JSONArray(bootstrap.substringAfter(")]}'")).getJSONArray(0)
             .getJSONArray(2).getJSONArray(0).getJSONArray(0).getString(13)
-        val context = JSONObject().put("client", JSONObject().put("clientName","VISIONOS")
-            .put("clientVersion","1.02").put("hl","en").put("visitorData",visitor))
+        }
+        val clientInfo = JSONObject().put("hl","en")
+        if (backup) clientInfo.put("clientName","IOS").put("clientVersion","20.10.4")
+        else clientInfo.put("clientName","VISIONOS").put("clientVersion","1.02").put("visitorData",visitor)
+        val context = JSONObject().put("client", clientInfo)
         val payload = JSONObject().put("context",context).put("videoId",id)
         val data = JSONObject(read("https://www.youtube.com/youtubei/v1/player?prettyPrint=false&alt=json",
             payload.toString(),visitor))
@@ -62,6 +92,7 @@ internal object Streams : ResolvingDataSource.Resolver {
             .sortedWith(compareByDescending<JSONObject> { it.optInt("itag") == 140 }
                 .thenByDescending { it.optInt("bitrate") })
         for (format in candidates) {
+            if (Thread.currentThread().isInterrupted) throw IOException("Cancelled")
             val url = format.getString("url")
             val length = format.optLong("contentLength",0)
             // A successful initial range alone can be a short preview.
@@ -107,11 +138,27 @@ internal object Streams : ResolvingDataSource.Resolver {
     fun search(text: String, direct: Boolean): String {
         val q = Uri.encode(text)
         val result = if (direct) query("$sc/resolve?url=$q") else query("$sc/search/tracks?q=$q&limit=20")
-        val rows = if (direct) JSONArray().put(result) else result.getJSONArray("collection")
+        val rows = when {
+            !direct -> result.getJSONArray("collection")
+            result.optString("kind") == "user" -> query("$sc/users/" + result.getLong("id") + "/tracks?limit=50").getJSONArray("collection")
+            result.optString("kind") == "playlist" -> result.getJSONArray("tracks")
+            else -> JSONArray().put(result)
+        }
+        val missing = (0 until rows.length()).map { rows.getJSONObject(it) }
+            .filter { !it.has("title") && it.optLong("id") > 0 }.map { it.getLong("id") }.distinct()
+        val details = mutableMapOf<Long, JSONObject>()
+        for (batch in missing.chunked(50)) {
+            val response = JSONArray(read("$sc/tracks?ids=" + batch.joinToString(",") + "&client_id=" + clientId()))
+            for (index in 0 until response.length()) {
+                val track = response.getJSONObject(index)
+                details[track.getLong("id")] = track
+            }
+        }
         val tracks = JSONArray()
         for (i in 0 until rows.length()) {
-            val t = rows.getJSONObject(i)
-            if (t.optString("kind") != "track") continue
+            val item = rows.getJSONObject(i)
+            val t = details[item.optLong("id")] ?: item
+            if (t.optString("kind") != "track" || !t.has("title") || !t.has("user")) continue
             tracks.put(JSONObject().put("source","SC").put("title",t.getString("title"))
                 .put("artist",t.getJSONObject("user").getString("username")).put("duration",t.optLong("duration"))
                 .put("url",t.getString("permalink_url")).put("plays",t.optLong("playback_count"))

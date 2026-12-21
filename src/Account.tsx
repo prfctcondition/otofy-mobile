@@ -1,10 +1,13 @@
+import { getDocumentAsync } from 'expo-document-picker';
 import { useState } from 'react';
-import { Image, Keyboard, TextInput, View } from 'react-native';
+import { Alert, Image, Keyboard, TextInput, View } from 'react-native';
 import { useOtofy } from './context';
 import { Button, Icon, Label, Primary, s } from './ui';
 
 export function Account() {
   const { cloud, colors, prefs, busy, ready, job } = useOtofy();
+  const [editing, setEditing] = useState(false);
+  const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
@@ -50,11 +53,40 @@ export function Account() {
           <Icon name="person-circle-outline" size={46} />}
         <View style={s.grow}>
           <Label weight="bold">{cloud.name}</Label>
+          {(cloud.badge==='creator' || cloud.badge==='crimson') &&
+            <Label weight="heavy" size={13} style={{color:cloud.badge==='crimson'?'#ed4167':colors.ink}}>{cloud.badge.toUpperCase()}</Label>}
           {!!cloud.email && <Label muted size={14}>{cloud.email}</Label>}
         </View>
+        <Button name={editing?'close':'pencil'} label={ru?'Изменить профиль':'Edit profile'} press={()=>{
+          setDisplayName(cloud.name || '');
+          setEditing(!editing);
+        }}/>
+      </View>
+      {editing && <>
+        <TextInput value={displayName} onChangeText={setDisplayName} maxLength={32} style={input}
+          accessibilityLabel={ru?'Имя':'Display name'} />
+        <Primary icon="checkmark" label={ru?'Сохранить имя':'Save name'} disabled={disabled || displayName.trim().length<2}
+          press={async()=>{if(await cloud.update({username:displayName.trim()})) setEditing(false);}}/>
+        <Primary icon="image-outline" label={ru?'Выбрать фото':'Choose photo'} disabled={disabled} press={async()=>{
+          try {
+            const result=await getDocumentAsync({type:'image/*',copyToCacheDirectory:false});
+            if(!result.canceled) await cloud.uploadAvatar(result.assets[0].uri);
+          } catch { Alert.alert(ru?'Не удалось открыть фото':'Could not open photo'); }
+        }}/>
+        {avatar && <Primary icon="trash-outline" disabled={disabled} label={ru?'Удалить фото':'Remove photo'}
+          press={()=>Alert.alert(ru?'Удалить фото профиля?':'Remove profile photo?',undefined,[
+            {text:ru?'Отмена':'Cancel',style:'cancel'},
+            {text:ru?'Удалить':'Remove',style:'destructive',onPress:()=>{void cloud.update({removeAvatar:true});}}
+          ])}/>}
+      </>}
+      <View style={[s.row,{gap:8}]}>
+        <Icon name={cloud.connected?'cloud-done-outline':'cloud-offline-outline'} size={18}/>
+        <Label muted size={14} style={s.grow}>{cloud.connected ? (ru?'Подключено':'Connected') :
+          (ru?'Ожидание подключения':'Waiting for connection')}</Label>
       </View>
       <Label muted accessibilityLiveRegion="polite">
         {cloud.loading ? (ru ? 'Синхронизация…' : 'Syncing…') :
+          cloud.pendingChanges ? (ru?'Изменения ожидают отправки':'Changes pending') :
           cloud.last ? (ru ? 'Обновлено в ' : 'Updated at ') + cloud.last :
           (ru ? 'Синхронизация плейлистов и избранного' : 'Playlist and likes sync')}
       </Label>

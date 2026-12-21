@@ -23,13 +23,28 @@ export function rank(query: string, rows: Hit[], raw: boolean) {
     const available = new Set(tokens(text, false));
     return keys.length ? keys.filter(k => available.has(k)).length / keys.length : 1;
   }
-  const scores = rows.map(row => {
+  const seen = new Set<string>();
+  const scores = rows.filter(row => {
+    if (!row.id) return true;
+    if (seen.has(row.id)) return false;
+    seen.add(row.id);
+    return true;
+  }).map(row => {
     const title = norm(row.title), artist = unknownArtists.has(norm(row.artist)) ? '' : norm(row.artist);
     const match = coverage(title + ' ' + artist);
     const extra = (m: string) => (' '+title+' ').includes(' '+m+' ') && !allowed.includes(m);
     const spam = /reupload|type beat|free beat|\d+ hours?|hour loop|full album|megamix|continuous mix|pitched (up|down)/.test(title);
-    const noisy = hard.some(extra) || spam;
-    const score = (artist && artist === q ? 2000 : 0) + match*500 + coverage(title)*100
+    const karaoke = /\bkaraoke\b/.test(artist) || /originally performed by/.test(title);
+    const noisy = hard.some(extra) || spam || (karaoke && !allowed.includes('karaoke'));
+    // A provider can repeat the entire query in a reupload title.
+    // Prefer a distinct artist field and the remaining title in either order.
+    const artistFirst = artist && q.startsWith(artist+' ');
+    const artistLast = artist && q.endsWith(' '+artist);
+    const trackQuery = artistFirst ? q.slice(artist.length+1) : artistLast ? q.slice(0,-artist.length-1) : '';
+    const trackTitle = artist && title.startsWith(artist+' ') ? title.slice(artist.length+1) : title;
+    const artistAndTitle = trackQuery && (trackTitle === trackQuery || trackTitle.startsWith(trackQuery+' '));
+
+    const score = (artistAndTitle ? 900 : 0) + (artist && artist === q ? 2000 : 0) + match*500 + coverage(title)*100
       + (title === q ? 600 : title.startsWith(q) ? 300 : title.includes(q) ? 100 : 0)
       + (parts.length > 1 ? coverage(artist,tokens(parts[0]))*180 + coverage(title,tokens(parts[1]))*350 : 0)
       + Math.log10(1+(row.plays || 0))*6*match + (row.source === 'YT' ? 5 : 0)
