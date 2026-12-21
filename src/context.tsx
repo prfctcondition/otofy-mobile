@@ -146,6 +146,7 @@ function useSession(fontsReady: boolean) {
     const c = downloading.current = new DownloadBatch();
     const target = db.db;
     let signIn = false;
+    let unavailable = 0;
     let failed = 0;
     try {
       for (const [i,row] of rows.entries()) {
@@ -156,6 +157,7 @@ function useSession(fontsReady: boolean) {
         try {
           const url = row.id?.startsWith('SC:') ? await player.soundCloudDownload(row.id.slice(3)) : await allowed(row.id!,c.signal);
           if (c.signal.aborted) break;
+          if (url==='unavailable') { unavailable++; continue; }
           if (!url) { signIn = true; continue; }
           const task = files.createDownloadResumable(url,file);
           const stop = () => { task.cancelAsync().catch(() => {}); };
@@ -171,11 +173,12 @@ function useSession(fontsReady: boolean) {
         } catch { if (!c.signal.aborted) failed++; }
         finally { await files.deleteAsync(file,{idempotent:true}).catch(() => {}); }
       }
-      if (!c.signal.aborted && target === db.db && (signIn || failed)) {
+      if (!c.signal.aborted && target === db.db && (signIn || failed || unavailable)) {
         const reason = prefs.language==='ru' ?
           'Для скачивания SoundCloud требует вход на сайте сервиса. Вход в Otofy Cloud его не заменяет.' :
           'SoundCloud requires sign-in on its website for downloads. Otofy Cloud sign-in is separate.';
-        Alert.alert(t.downloads,[signIn && reason,failed && t.failed+' · '+failed].filter(Boolean).join('\n'));
+        const restricted = prefs.language==='ru'?'Автор не разрешил скачивание или лимит исчерпан':'Downloads disabled by the artist or limit reached';
+        Alert.alert(t.downloads,[signIn && reason,unavailable && restricted+' · '+unavailable,failed && t.failed+' · '+failed].filter(Boolean).join('\n'));
       }
     } finally { downloading.current = null; setPaused(false); setJob(''); }
   }

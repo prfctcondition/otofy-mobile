@@ -30,14 +30,25 @@ export function indexCatalog(songs: Record<string, Song>) {
   const rows = Object.values(songs).map(s => ({
     id: s.id, text: [s.title, s.artist, s.album].join(' ').toLowerCase(),
   }));
+  let tokenRows:string[][] | undefined;
+  const recent=new Map<string,string[]>();
   return (query: string, fuzzy = false) => {
     const words = query.toLowerCase().trim().split(/\s+/);
     if (!fuzzy) return rows.filter(r => words.every(w => r.text.includes(w))).map(r => r.id);
-    const cache = new Map<string,boolean>();
-    return rows.filter(r => words.every(word => r.text.includes(word) || r.text.split(/\s+/).some(token => {
-      const key = word + ' ' + token;
-      if (!cache.has(key)) cache.set(key, near(word,token));
-      return cache.get(key);
-    }))).map(r => r.id);
+    const key=words.join(' ');
+    const hit=recent.get(key);
+    if (hit) return hit.slice();
+    const tokens=tokenRows ??= rows.map(r=>r.text.split(/\s+/));
+    const checks=words.map(word=>{
+      const cache = new Map<string,boolean>();
+      return (token:string)=>{
+        if (!cache.has(token)) cache.set(token,near(word,token));
+        return cache.get(token)!;
+      };
+    });
+    const result=rows.filter((r,i)=>words.every((word,j)=>r.text.includes(word) || tokens[i].some(checks[j]))).map(r=>r.id);
+    if (recent.size>=12) recent.delete(recent.keys().next().value!);
+    recent.set(key,result);
+    return result.slice();
   };
 }

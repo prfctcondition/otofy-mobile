@@ -1,11 +1,37 @@
 import { router } from 'expo-router';
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { ActivityIndicator, Keyboard, FlatList, useWindowDimensions, TextInput, Modal, Pressable, ScrollView, Share, StyleSheet, View } from 'react-native';
+import { Alert, ActivityIndicator, Keyboard, FlatList, useWindowDimensions, TextInput, Modal, Pressable, ScrollView, Share, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useOtofy, positionStore } from './context';
 import * as db from './library';
 import { clock } from './model';
 import { Art, Button, type Glyph, Icon, Label, s } from './ui';
+
+export function DownloadTrack({id,asRow=false,close}:{id:string;asRow?:boolean;close?:()=>void}) {
+  const {songs,prefs,t,job,download,attach,colors}=useOtofy();
+  const song=songs[id];
+  if (!song) return null;
+  const ru=prefs.language==='ru';
+  const local=!!song.audioId || /^(file|content):/.test(song.uri);
+  const title=local?t.local:ru?'Скачать трек':'Download track';
+  const icon=local?'checkmark-circle':'download-outline';
+  function press() {
+    close?.();
+    if (local) {Alert.alert(t.local,song.title);return;}
+    if (job) {Alert.alert(job);return;}
+    if (id.startsWith('SC:') || id.startsWith('LOCAL:audius-')) {
+      void download([{id,source:id.startsWith('SC:')?'SC':'Audius',title:song.title,artist:song.artist,
+        duration:song.duration,cover:song.cover,url:''}]);
+      return;
+    }
+    Alert.alert(title,ru?'Этот источник не предоставляет файл для скачивания. Для прослушивания без сети выберите свою копию трека.':
+      'This source does not offer a file download. Choose your own audio file for offline playback.',[
+        {text:t.cancel,style:'cancel'},{text:t.attach,onPress:()=>void attach(id)}
+      ]);
+  }
+  return asRow?<Action icon={icon} text={title} press={press}/>:
+    <Button testID="download-track" name={icon} label={title} color={local?colors.ink:colors.muted} press={press}/>;
+}
 
 export function Like({ id }: { id: string }) {
   const { liked: likes, like, t } = useOtofy();
@@ -168,6 +194,7 @@ function SheetBody() {
     <Action icon="play-skip-forward" text={t.soon} press={() => { edit('soon', 0, [menu]); close(); }} />
     <Action icon="list" text={t.append} press={() => { edit('append', 0, [menu]); close(); }} />
     </>}
+    {song.uri && <DownloadTrack id={menu} asRow close={close}/>}
     <Action icon={saved ? 'heart' : 'heart-outline'} text={saved ? t.unlike : t.like} press={() => { like(menu); close(); }} />
     <Action icon="add-circle-outline" text={t.add} press={() => setMenu({ ids: [menu] })} />
     <Action icon="share-social-outline" text={t.share} press={() => {

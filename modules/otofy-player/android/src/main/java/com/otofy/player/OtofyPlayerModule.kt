@@ -101,8 +101,8 @@ class OtofyPlayerModule : Module() {
         AsyncFunction("copyCode") { code: String ->
             transfers.copy(requireNotNull(appContext.reactContext), code)
         }.runOnQueue(Queues.MAIN)
-        AsyncFunction("avatar") { uri: String ->
-            encodeAvatar(requireNotNull(appContext.reactContext).contentResolver, android.net.Uri.parse(uri))
+        AsyncFunction("avatar") { uri: String, x: Double, y: Double, zoom: Double ->
+            encodeAvatar(requireNotNull(appContext.reactContext).contentResolver, android.net.Uri.parse(uri),x,y,zoom)
         }
         AsyncFunction("soundCloud") { query: String, direct: Boolean, offset: Int, key: String, promise: expo.modules.kotlin.Promise ->
             Streams.search(query,direct,offset,key,promise)

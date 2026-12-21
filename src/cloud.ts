@@ -1,3 +1,4 @@
+import type { Crop } from './crop';
 import { useEffect, useRef, useState } from 'react';
 import { toByteArray } from 'base64-js';
 import { AppState } from 'react-native';
@@ -148,32 +149,53 @@ export function useCloud(prefs:library.Settings,refresh:()=>void) {
     };
     wake.current=schedule;
     schedule();
-    const listener = AppState.addEventListener('change',s=>{if(s==='active') schedule();});
+
     const interval = setInterval(()=>{if(AppState.currentState==='active') schedule();},60000);
     const device = state(library.db).device;
     const Socket = WebSocket as unknown as new (url:string,protocols:string[],options:{headers:Record<string,string>})=>WebSocket;
     let socket:WebSocket|undefined;
     let retry: ReturnType<typeof setTimeout>;
-    let closed=false;
-    function connect() {
-      if (!access || closed) return;
-      socket = new Socket(base.replace('https:','wss:')+'sync/ws?device=mobile&deviceId='+device,[],
-        {headers:{Authorization:'Bearer '+access}});
-      socket.onopen=()=>{ if (!closed) { setConnected(true); schedule(); } };
-      socket.onmessage=e=>{
-        try { if (JSON.parse(e.data).type==='sync:updated') schedule(); } catch { /* Ignore unknown frames. */ }
-      };
-      socket.onclose=()=>{if(!closed) { setConnected(false); retry=setTimeout(connect,5000); }};
+    let closed=false,attempt=0;
+    function reconnect() {
+      if(closed) return;
+      setConnected(false);
+      clearTimeout(retry);
+      if(AppState.currentState!=='background') retry=setTimeout(connect,Math.min(60000,2000*2**Math.min(5,attempt++)));
     }
+    function connect() {
+      if (!access || closed || (socket && socket.readyState<2)) return;
+      clearTimeout(retry);
+      try {
+        const channel=socket=new Socket(base.replace('https:','wss:')+'sync/ws?device=mobile&deviceId='+device,[],
+          {headers:{Authorization:'Bearer '+access}});
+        channel.onopen=()=>{ if (!closed && socket===channel) { attempt=0;setConnected(true);schedule(); } };
+        channel.onmessage=e=>{
+          if(closed || socket!==channel) return;
+          try { if (JSON.parse(e.data).type==='sync:updated') schedule(); } catch { /* Ignore unknown frames. */ }
+        };
+        channel.onclose=()=>{if(socket===channel) reconnect();};
+        channel.onerror=()=>{if(socket===channel){socket=undefined;channel.close();reconnect();}};
+      } catch {reconnect();}
+    }
+    const listener=AppState.addEventListener('change',s=>{
+      if(s==='active') {attempt=0;connect();schedule();}
+      if(s==='background') {
+        clearTimeout(retry);
+        const old=socket;
+        socket=undefined;
+        old?.close();
+        setConnected(false);
+      }
+    });
     connect();
     return ()=>{
       closed=true; socket?.close(); listener.remove(); clearTimeout(pending); clearTimeout(retry);
       clearInterval(interval); wake.current=()=>{};
     };
   },[access]);
-  async function uploadAvatar(uri:string) {
+  async function uploadAvatar(uri:string,crop:Crop={x:.5,y:.5,zoom:1}) {
     try {
-      const encoded=await player.avatar(uri);
+      const encoded=await player.avatar(uri,crop.x,crop.y,crop.zoom);
       if (initial?.id!==account?.id) return;
       if (lock.current) {
         setError(ru?'Дождитесь завершения синхронизации и повторите выбор фото.':'Finish syncing and select the image again.');

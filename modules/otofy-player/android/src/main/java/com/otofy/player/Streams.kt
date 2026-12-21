@@ -81,6 +81,9 @@ internal object Streams : ResolvingDataSource.Resolver {
         } finally { scope.get()?.connection = null; c.disconnect() }
     }
 
+    private val streams = StreamCache<Pair<Uri,Boolean>> { android.os.SystemClock.elapsedRealtime() }
+    fun invalidate(id: String? = null) = streams.invalidate(id)
+
     private val resolvers = Executors.newFixedThreadPool(4)
 
     private fun youtube(id: String): String {
@@ -91,7 +94,7 @@ internal object Streams : ResolvingDataSource.Resolver {
                 .onFailure { if (it is CatalogHttp) httpError.set(it) }.getOrNull()
         })
         val primary = submit(false)
-        val early = results.poll(450, TimeUnit.MILLISECONDS)
+        val early = results.poll(230, TimeUnit.MILLISECONDS)
         early?.get()?.let { return it }
         val fallback = submit(true)
         try {
@@ -226,7 +229,7 @@ internal object Streams : ResolvingDataSource.Resolver {
 
     fun download(id: String): String {
         require(Regex("[0-9]{1,18}").matches(id))
-        require(downloadable(query("$sc/tracks/$id")))
+        if (!downloadable(query("$sc/tracks/$id"))) return "unavailable"
         val url = try {
             query("$sc/tracks/$id/download").getString("redirectUri")
         } catch (e: CatalogHttp) {
@@ -237,7 +240,9 @@ internal object Streams : ResolvingDataSource.Resolver {
         return url
     }
 
-    fun soundCloud(id: String): Pair<Uri,Boolean> {
+    fun soundCloud(id: String) = streams.resolve("SC:$id") { resolveSoundCloud(id) }
+
+    private fun resolveSoundCloud(id: String): Pair<Uri,Boolean> {
         require(Regex("[0-9]{1,18}").matches(id))
         val t = query("$sc/tracks/$id")
         if (!available(t)) throw IOException("Unavailable track")
@@ -269,7 +274,7 @@ internal object Streams : ResolvingDataSource.Resolver {
         if (uri.scheme != "otofy") return dataSpec
         try {
             val id = requireNotNull(uri.lastPathSegment)
-            return dataSpec.withUri(Uri.parse(youtube(id)))
+            return dataSpec.withUri(streams.resolve("YT:$id") { Uri.parse(youtube(id)) to false }.first)
         } catch (e: Exception) { throw IOException("Stream unavailable",e) }
     }
 }

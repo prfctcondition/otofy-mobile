@@ -7,7 +7,7 @@ const catalog = Object.fromEntries(Array.from({length:10000},(_,i)=>[
 ]));
 const search=indexCatalog(catalog);
 for(const fuzzy of [false,true]){
-  const queries=fuzzy?['Nihgt','Денб','Artits 90']:['night 901','летний день 200','Artist 90'];
+  const queries=Array.from({length:30},(_,i)=>(fuzzy?'Nihgt ':'Night ')+(2*i+1));
   for(const query of queries) search(query,fuzzy);
   const samples=Array.from({length:30},(_,i)=>{
     const start=performance.now();

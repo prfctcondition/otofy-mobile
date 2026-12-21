@@ -14,6 +14,7 @@ import android.os.Looper
 import androidx.media3.common.*
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import org.json.JSONArray
@@ -72,7 +73,9 @@ class PlaybackService : MediaSessionService() {
     private val networkManager by lazy { getSystemService(ConnectivityManager::class.java) }
     private var resumeKey: Int? = null
     private val networkListener = object : ConnectivityManager.NetworkCallback() {
+        override fun onLost(network: Network) { Streams.invalidate() }
         override fun onAvailable(network: Network) {
+            Streams.invalidate()
             handler.post {
                 if (active !== this@PlaybackService) return@post
                 val key = resumeKey ?: return@post
@@ -88,6 +91,10 @@ class PlaybackService : MediaSessionService() {
         events = loadEvents()
         val sources = ResolvingDataSource.Factory(DefaultDataSource.Factory(this), Streams)
         val engine = ExoPlayer.Builder(this)
+            .setLoadControl(DefaultLoadControl.Builder()
+                .setBufferDurationsMsForStreaming(20_000, 50_000, 550, 2_500)
+                .setBufferDurationsMsForLocalPlayback(5_000, 20_000, 150, 500)
+                .setBackBuffer(15_000, true).build())
             .setMediaSourceFactory(CatalogFactory(DefaultMediaSourceFactory(sources)
                 .setLoadErrorHandlingPolicy(CatalogLoadPolicy()), DefaultDataSource.Factory(this)))
             .setAudioAttributes(AudioAttributes.DEFAULT, true)
@@ -138,6 +145,7 @@ class PlaybackService : MediaSessionService() {
             override fun onPlayerError(error: PlaybackException) {
                 val row = rows.getOrNull(player.currentMediaItemIndex) ?: return
                 if (!row.audioId.startsWith("YT:") && !row.audioId.startsWith("SC:")) return
+                Streams.invalidate(row.audioId)
                 val networkError = error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
                     error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
                     networkManager.activeNetwork == null
@@ -242,6 +250,7 @@ class PlaybackService : MediaSessionService() {
         try {
             when (action) {
                 "profile" -> {
+                    Streams.invalidate()
                     player.pause()
                     player.stop()
                     events = JSONArray()
@@ -319,6 +328,7 @@ class PlaybackService : MediaSessionService() {
         session.takeIf { controllerInfo.isTrusted || controllerInfo.packageName == packageName }
 
     override fun onDestroy() {
+        Streams.invalidate()
         active = null
         networkManager.unregisterNetworkCallback(networkListener)
         save(true)

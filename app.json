@@ -10,7 +10,7 @@
     ],
     "android": {
       "package": "com.otofy.mobile.dev",
-      "versionCode": 2,
+      "versionCode": 3,
       "adaptiveIcon": { "foregroundImage": "./assets/otofy.png", "backgroundColor": "#1c3061" }
     },
     "plugins": [

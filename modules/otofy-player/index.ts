@@ -19,7 +19,7 @@ export type Action = 'play' | 'pause' | 'previous' | 'next' | 'seek';
 export type Edit = 'profile' | 'set' | 'mix' | 'soon' | 'append' | 'jump' | 'up' | 'down' | 'remove' | 'clear' | 'shuffle' | 'repeat';
 
 declare class OtofyPlayer extends NativeModule<Events> {
-  avatar(uri:string): Promise<string>;
+  avatar(uri:string,x:number,y:number,zoom:number): Promise<string>;
   soundCloud(query:string, direct:boolean, offset:number, key:string): Promise<string>;
   cancelSearch(key:string): void;
   soundCloudDownload(id:string): Promise<string>;

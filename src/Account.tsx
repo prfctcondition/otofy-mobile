@@ -1,3 +1,4 @@
+import { AvatarCrop } from './AvatarCrop';
 import { getDocumentAsync } from 'expo-document-picker';
 import { useState } from 'react';
 import { Alert, Image, Keyboard, TextInput, View } from 'react-native';
@@ -6,6 +7,7 @@ import { Button, Icon, Label, Primary, s } from './ui';
 
 export function Account() {
   const { cloud, colors, prefs, busy, ready, job } = useOtofy();
+  const [photo,selectPhoto]=useState<string>();
   const [editing, setEditing] = useState(false);
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
@@ -70,9 +72,10 @@ export function Account() {
         <Primary icon="image-outline" label={ru?'Выбрать фото':'Choose photo'} disabled={disabled} press={async()=>{
           try {
             const result=await getDocumentAsync({type:'image/*',copyToCacheDirectory:false});
-            if(!result.canceled) await cloud.uploadAvatar(result.assets[0].uri);
+            if(!result.canceled) selectPhoto(result.assets[0].uri);
           } catch { Alert.alert(ru?'Не удалось открыть фото':'Could not open photo'); }
         }}/>
+        {photo && <AvatarCrop uri={photo} close={()=>selectPhoto(undefined)}/>}
         {avatar && <Primary icon="trash-outline" disabled={disabled} label={ru?'Удалить фото':'Remove photo'}
           press={()=>Alert.alert(ru?'Удалить фото профиля?':'Remove profile photo?',undefined,[
             {text:ru?'Отмена':'Cancel',style:'cancel'},
@@ -91,7 +94,16 @@ export function Account() {
           (ru ? 'Синхронизация плейлистов и избранного' : 'Playlist and likes sync')}
       </Label>
       <Primary icon="sync" disabled={disabled} label={ru ? 'Синхронизировать' : 'Sync now'} press={cloud.sync} />
-      <Primary icon="log-out-outline" disabled={disabled} label={ru ? 'Выйти' : 'Sign out'} press={() => cloud.change()} />
+      <Primary icon="log-out-outline" disabled={disabled} label={ru ? 'Выйти' : 'Sign out'} press={()=>{
+        if(!cloud.pendingChanges) {void cloud.change();return;}
+        Alert.alert(ru?'Изменения ещё не отправлены':'Changes haven’t synced yet',
+          ru?'Можно отправить их перед выходом или оставить в профиле на этом устройстве.':
+            'Sync before signing out or keep the changes in this profile on this device.',[
+          {text:ru?'Отмена':'Cancel',style:'cancel'},
+          {text:ru?'Оставить на устройстве':'Keep on device',onPress:()=>void cloud.change()},
+          {text:ru?'Синхронизировать и выйти':'Sync and sign out',onPress:async()=>{if(await cloud.sync()) await cloud.change();}}
+        ]);
+      }} />
     </> : <>
       <Label muted>{ru ? 'Войдите с аккаунтом Otofy с ПК, чтобы синхронизировать плейлисты и избранное.' :
         'Sign in with your desktop Otofy account to sync playlists and likes.'}</Label>

@@ -1,3 +1,4 @@
+import { Reveal } from './Motion';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { ActivityIndicator, Alert, Image, Modal, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -21,7 +22,7 @@ function Verse({lines,full}:{lines:Line[];full:boolean}) {
   const timed=lines[0]?.at>=0;
   useEffect(()=>{
     if (full && !manual && current>=0 && height && layout) {
-      scroll.current?.scrollTo({y:Math.max(0,(offsets.current[current] ?? 0)-height*.34),animated:!prefs.reducedMotion});
+      scroll.current?.scrollTo({y:Math.max(0,(offsets.current[current] ?? 0)-height*.34),animated:!prefs.reducedMotion && current>0});
     }
   },[full,current,manual,height,layout,prefs.reducedMotion]);
   const start=full?0:Math.max(0,Math.min(current,lines.length-4));
@@ -36,7 +37,7 @@ function Verse({lines,full}:{lines:Line[];full:boolean}) {
         style={{minHeight:48,paddingVertical:full?10:5,justifyContent:'center',paddingLeft:active?13:0}}
         onPress={()=>{send('seek',at);setManual(false);}}>
         {active && <View style={{position:'absolute',left:0,top:11,bottom:11,width:4,borderRadius:2,backgroundColor:colors.ink}}/>}
-        {label}
+        {active ? <Reveal offset={6} duration={260}>{label}</Reveal> : label}
       </Pressable> : <View style={{paddingVertical:6}}>{label}</View>}
     </View>;
   });
