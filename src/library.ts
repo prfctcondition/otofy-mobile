@@ -112,9 +112,17 @@ export async function collect() {
 
 export function prepare(data: Collection, copy: boolean) {
   const known = new Set(db.getAllSync<{fingerprint: string}>('SELECT fingerprint FROM transferred').map(r => r.fingerprint));
-  return preview(data, catalog(), lists(), known, copy);
+  const plan = preview(data, catalog(), lists(), known, copy);
+  targets.set(plan, db);
+  return plan;
 }
-export const restore = (plan: Preview) => commitTransfer(db, plan);
+const targets = new WeakMap<Preview, typeof db>();
+export function restore(plan: Preview) {
+  if (targets.get(plan) !== db) throw Error('Profile changed');
+  const result = commitTransfer(db, plan);
+  targets.delete(plan);
+  return result;
+}
 export const link = (old: string, local: Omit<Song, 'added'>) => bindFile(db, old, local);
 
 export function exportLibrary() {

@@ -54,8 +54,11 @@ function useSession(fontsReady: boolean) {
     player.connect().catch(() => setFailure(true));
   }
   function collect(clear = false) {
+    const target = db.db;
     pending.current = pending.current.then(async () => {
+      if (target !== db.db) return;
       await db.collect();
+      if (target !== db.db) return;
       if (clear) db.clear();
       setHistory(db.history());
     }).catch(() => setSaveError(true));
@@ -88,19 +91,23 @@ function useSession(fontsReady: boolean) {
   const cloud = useCloud(prefs,refresh);
   async function pick(linkId?: string) {
     if (busy) return;
+    const target = db.db;
     setBusy(true);
     try {
       const result = await getDocumentAsync({ type: 'audio/*', multiple: !linkId, copyToCacheDirectory: false });
       if (result.canceled) return;
       let added = 0, failed = 0, duplicates = 0;
       for (const asset of result.assets) {
+        if (target !== db.db) return;
         try {
           const song = await player.importAudio(asset.uri, asset.name);
+          if (target !== db.db) return;
           if (linkId) { db.link(linkId, song); added++; }
           else if (db.insertSong({ ...song, added: Date.now() })) added++;
           else duplicates++;
         } catch { failed++; }
       }
+      if (target !== db.db) return;
       refresh();
       setPrefs(p => ({ ...p, welcome: false }));
       Alert.alert(t.files, [t.imported + ' · ' + added, t.skipped + ' · ' + duplicates, t.failed + ' · ' + failed].join('\n'));

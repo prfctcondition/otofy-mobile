@@ -6,7 +6,7 @@ export function screen(shell) {
   shell('uiautomator', 'dump', path);
   const xml = shell('cat', path);
   shell('rm', path);
-  assert.match(xml, /package="com.otofy.mobile.(dev|preview)"/);
+  assert.match(xml, /package="com\.otofy\.mobile\.(dev|preview|beta)"/);
   return xml;
 }
 

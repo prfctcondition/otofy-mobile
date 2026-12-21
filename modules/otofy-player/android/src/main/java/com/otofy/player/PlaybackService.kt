@@ -100,7 +100,11 @@ class PlaybackService : MediaSessionService() {
             .setAudioAttributes(AudioAttributes.DEFAULT, true)
             .setHandleAudioBecomingNoisy(true).setWakeMode(C.WAKE_MODE_LOCAL).build()
         engine.setPreloadConfiguration(ExoPlayer.PreloadConfiguration(5_000_000L))
-        val scheme = if (packageName.endsWith(".preview")) "otofy-preview" else "otofy-dev"
+        val scheme = when (packageName.substringAfterLast(".")) {
+            "preview" -> "otofy-preview"
+            "beta" -> "otofy-beta"
+            else -> "otofy-dev"
+        }
         val openPlayer = Intent(Intent.ACTION_VIEW, Uri.parse("$scheme:///player"))
             .setClassName(packageName, "$packageName.MainActivity")
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)

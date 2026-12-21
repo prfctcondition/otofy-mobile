@@ -21,7 +21,7 @@ function setup() {
     withTransactionSync(work) {
       db.exec('BEGIN');
       try { work(); db.exec('COMMIT'); }
-      catch (error) { db.exec('ROLLBACK'); throw error; }
+      catch (error) { if (db.isTransaction) db.exec('ROLLBACK'); throw error; }
     },
   };
   const all = sql => db.prepare(sql).all();
@@ -100,4 +100,21 @@ test('backup strips device paths, credentials and links, includes loose tracks',
   const json = backup({f:song},[],[]);
   assert.doesNotMatch(json,/private|token|signed|User/);
   assert.equal(parseTransfer(json).library.length,1);
+});
+
+test('SQLITE_FULL rolls back a large import and preserves the previous library', () => {
+  const {db,api,all,plan} = setup();
+  commitTransfer(api,plan());
+  const snapshot = () => ['tracks','likes','entries','playlists','transferred','desktop']
+    .map(table=>all('SELECT * FROM '+table));
+  const before = snapshot();
+  const limit = all('PRAGMA page_count')[0].page_count;
+  db.exec('PRAGMA max_page_count='+limit);
+  const large = plan(true,{...file, playlists:[{title:'Large',tracks:Array.from({length:250},
+    (_,i)=>({...b,sourceId:String(i+1000),title:'x'.repeat(160)}))}]});
+  assert.throws(()=>commitTransfer(api,large), {errcode:13});
+  assert.deepEqual(snapshot(),before);
+  db.exec('PRAGMA max_page_count=10000');
+  assert.equal(commitTransfer(api,large).tracks,250);
+  db.close();
 });

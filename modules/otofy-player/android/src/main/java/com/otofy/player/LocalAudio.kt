@@ -53,8 +53,17 @@ internal object LocalAudio {
                 options.inJustDecodeBounds = false
                 options.inSampleSize = (maxOf(options.outWidth, options.outHeight) / 512).coerceAtLeast(1)
                 val image = BitmapFactory.decodeByteArray(data, 0, data.size, options) ?: return@runCatching
-                art.outputStream().use { image.compress(Bitmap.CompressFormat.JPEG, 88, it) }
-                image.recycle()
+                try {
+                    val staged = File.createTempFile("cover", ".part", dir)
+                    try {
+                        staged.outputStream().use { check(image.compress(Bitmap.CompressFormat.JPEG, 88, it)) }
+                        check(staged.renameTo(art))
+                    } finally {
+                        staged.delete()
+                    }
+                } finally {
+                    image.recycle()
+                }
             }
             check(tmp.renameTo(file))
             return mapOf("id" to id, "title" to tag(MediaMetadataRetriever.METADATA_KEY_TITLE)

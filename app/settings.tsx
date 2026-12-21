@@ -1,3 +1,4 @@
+import Constants from 'expo-constants';
 import { router } from 'expo-router';
 import { useMemo, type ReactNode } from 'react';
 import { Alert, Image, Pressable, ScrollView, StyleSheet, Switch, View, useWindowDimensions } from 'react-native';
@@ -84,7 +85,7 @@ export default function Settings() {
           </View>
           <View style={[s.row,styles.row,{borderTopWidth:StyleSheet.hairlineWidth,borderColor:colors.rail}]}>
             <Icon name="sparkles-outline" size={21}/><Label size={15} style={s.grow} weight="bold">{t.motion}</Label>
-            <Switch accessibilityLabel={t.motion} value={prefs.reducedMotion} trackColor={{true:'#5872cd'}}
+            <Switch style={{minHeight:48}} accessibilityLabel={t.motion} value={prefs.reducedMotion} trackColor={{true:'#5872cd'}}
               onValueChange={reducedMotion=>setPrefs(p=>({...p,reducedMotion}))}/>
           </View>
         </Group>
@@ -111,7 +112,7 @@ export default function Settings() {
         </Group>
         <View style={[s.center,s.row,{gap:8,marginTop:24}]}>
           <Image source={require('../assets/otofy.png')} style={{width:24,height:24}}/>
-          <Label muted size={13} weight="bold">Otofy · 0.2.0</Label>
+          <Label muted size={13} weight="bold">Otofy · {Constants.nativeAppVersion} ({Constants.nativeBuildVersion})</Label>
         </View>
       </ScrollView>
     </SafeAreaView>

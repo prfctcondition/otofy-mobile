@@ -11,7 +11,7 @@ import { codeFor, maxCode, parseTransfer, wire } from '../src/transfer';
 import { Art, Background, Button, Heading, Icon, Label, Primary, s } from '../src/ui';
 
 export default function Transfer() {
-  const { t, colors, refresh, songs, lists } = useOtofy();
+  const { t, colors, refresh, songs, lists, cloud } = useOtofy();
   const { list } = useLocalSearchParams<{ list?: string }>();
   const playlist = lists.find(p => p.id === Number(list));
   const [text, setText] = useState('');
@@ -31,12 +31,14 @@ export default function Transfer() {
     finally { setBusy(false); }
   }
   async function read(file: boolean) {
+    const target = db.db;
     let source = text;
     if (file) {
       const result = await getDocumentAsync({ type: '*/*', copyToCacheDirectory: false });
       if (result.canceled) return;
       source = await player.readTransfer(result.assets[0].uri);
     }
+    if (target !== db.db) throw Error('Profile changed');
     const data = parseTransfer(source);
     setPlan(db.prepare(data, true));
     setCopy(true);
@@ -47,6 +49,7 @@ export default function Transfer() {
   async function apply() {
     if (!plan) return;
     const result = db.restore(plan);
+    if (result.playlists || result.likes || result.extras) cloud.dirty();
     refresh();
     setPlan(undefined);
     setText('');
@@ -90,7 +93,7 @@ export default function Transfer() {
                 accessibilityState={{checked: copy === flag}} style={[s.row,{minHeight: 48, gap: 10}]}
                 onPress={() => { setPlan(db.prepare(plan.data,flag)); setCopy(flag); }}>
                 <Icon name={copy === flag ? 'radio-button-on' : 'radio-button-off'} />
-                <Label>{flag ? t.copyList : t.skipLists}</Label>
+                <Label style={s.grow}>{flag ? t.copyList : t.skipLists}</Label>
               </Pressable>)}
             </>}
           </View>
@@ -114,7 +117,7 @@ export default function Transfer() {
           </View>
           <View style={panel}>
             <Heading>{t.code}</Heading>
-            <TextInput testID="oto-code" multiline autoCorrect={false} autoCapitalize="none" maxLength={maxCode+1}
+            <TextInput accessibilityLabel={t.code} testID="oto-code" multiline autoCorrect={false} autoCapitalize="none" maxLength={maxCode+1}
               value={text} onChangeText={setText} placeholder={t.enterCode} placeholderTextColor={colors.muted}
               style={{ backgroundColor: colors.raised, color: colors.ink, fontSize: 15, padding: 12, borderRadius: 14,
                 textAlignVertical: 'top', minHeight: 108, maxHeight: 160 }} />
