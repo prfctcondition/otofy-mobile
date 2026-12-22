@@ -28,6 +28,7 @@ declare class OtofyPlayer extends NativeModule<Events> {
   cancelAudio():void;
   exportAudio(hash:string,title:string,artist:string):Promise<void>;
   networkReport(): string;
+  listeningCache(clear:boolean):Promise<number>;
   copyPlaybackError(): Promise<void>;
   connect(): Promise<void>;
   command(action: Action, value: number): Promise<void>;

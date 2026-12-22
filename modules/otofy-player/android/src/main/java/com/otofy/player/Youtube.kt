@@ -29,7 +29,7 @@ internal object Youtube {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String,Link>) = size > 200
         }
     }
-    private data class Link(val url: String, val profile: Profile, val expires: Long)
+    private data class Link(val url: String, val profile: Profile, val expires: Long, val variant: String)
     @Volatile private var network = Network()
 
     fun invalidate(key: String?) {
@@ -44,18 +44,21 @@ internal object Youtube {
         }
     }
 
-    data class Audio(val uri: Uri, val hls: Boolean = false, val headers: Map<String,String> = emptyMap())
+    data class Audio(val uri: Uri, val hls: Boolean = false, val headers: Map<String,String> = emptyMap(),
+                     val original: Boolean = true, val variant: String? = null)
 
     fun resolve(original: String, song: Song?): Audio {
         require(validId.matches(original))
         val net = network
+        var exact = true
         val link = try { lookup(net,original) } catch (failure: ResolutionFailure) {
+            exact = false
             if (song == null || song.durationMs <= 1 || song.title.isBlank() || song.artist.isBlank()) throw failure
             if (tryOtherCatalog(failure.reasons,playbackCause(failure).endsWith(" DNS"))) {
                 val match = try { Streams.matchingStream(song) } catch (e: Exception) {
                     throw failure.extra("sc=" + label(e))
                 } ?: throw failure.extra("sc=NO_MATCH")
-                return Audio(match.first,match.second)
+                return Audio(match.first,match.second,original=false)
             }
             if (!allowAlternative(failure.reasons)) throw failure
             val next = try { alternative(original,song) } catch (e: Exception) {
@@ -65,7 +68,7 @@ internal object Youtube {
                 throw failure.extra("search=MATCH\n" + other.trace)
             }
         }
-        return Audio(Uri.parse(link.url),headers=mapOf("User-Agent" to link.profile.agent))
+        return Audio(Uri.parse(link.url),headers=mapOf("User-Agent" to link.profile.agent),original=exact,variant=link.variant)
     }
 
     private fun lookup(net: Network, id: String): Link {
@@ -218,7 +221,9 @@ internal object Youtube {
                 }
                 val expiry = Uri.parse(url).getQueryParameter("expire")?.toLongOrNull()
                 val ttl = expiry?.let { (it-System.currentTimeMillis()/1000-120).coerceIn(0L,2700L) } ?: 90L
-                return Link(url,profile,now()+ttl*1000)
+                val variant = listOf("itag","contentLength","lastModified","mimeType")
+                    .joinToString(":") { format.optString(it) }
+                return Link(url,profile,now()+ttl*1000,CachePlan.fingerprint(variant))
             } catch (e: IOException) {
                 error = e
                 if (e.catalogStatus() == 429) break

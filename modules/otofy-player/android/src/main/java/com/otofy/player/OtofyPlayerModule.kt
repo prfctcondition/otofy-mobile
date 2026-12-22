@@ -120,6 +120,9 @@ class OtofyPlayerModule : Module() {
         Function("cancelSearch") { key: String -> Streams.cancel(key) }
         AsyncFunction("soundCloudDownload") { id: String -> Streams.download(id) }
         Function("networkReport") { NetworkReport.report() }
+        AsyncFunction("listeningCache") { clear: Boolean ->
+            ListeningCache.size(requireNotNull(appContext.reactContext),clear).toDouble()
+        }
         AsyncFunction("copyPlaybackError") {
             val context = requireNotNull(appContext.reactContext)
             val report = checkNotNull(PlaybackService.active?.lastFailure)

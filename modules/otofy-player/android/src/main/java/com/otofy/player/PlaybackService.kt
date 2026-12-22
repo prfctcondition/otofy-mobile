@@ -129,7 +129,7 @@ class PlaybackService : MediaSessionService() {
                     val source = DefaultDataSource.Factory(this@PlaybackService)
                     val effects = SoundProcessor().apply { sound = processor.sound }
                     ExoPlayer.Builder(this@PlaybackService, SoundRenderers(this@PlaybackService, effects))
-                        .setMediaSourceFactory(CatalogFactory(DefaultMediaSourceFactory(source)
+                        .setMediaSourceFactory(CatalogFactory(applicationContext,DefaultMediaSourceFactory(source)
                             .setLoadErrorHandlingPolicy(CatalogLoadPolicy()), DefaultDataSource.Factory(this@PlaybackService)))
                         .build().also {
                             overlap = it
@@ -203,10 +203,11 @@ class PlaybackService : MediaSessionService() {
         runCatching { processor.sound = Sound.parse(prefs.getString("sound","{}")!!) }
         val engine = ExoPlayer.Builder(this, SoundRenderers(this, processor))
             .setLoadControl(DefaultLoadControl.Builder()
-                .setBufferDurationsMsForStreaming(20_000, 50_000, 550, 2_500)
+                .setBufferDurationsMsForStreaming(60_000, 120_000, 1_800, 6_000)
+                .setPrioritizeTimeOverSizeThresholds(true)
                 .setBufferDurationsMsForLocalPlayback(5_000, 20_000, 150, 500)
                 .setBackBuffer(15_000, true).build())
-            .setMediaSourceFactory(CatalogFactory(DefaultMediaSourceFactory(sources)
+            .setMediaSourceFactory(CatalogFactory(applicationContext,DefaultMediaSourceFactory(sources)
                 .setLoadErrorHandlingPolicy(CatalogLoadPolicy()), DefaultDataSource.Factory(this)))
             .setAudioAttributes(AudioAttributes.DEFAULT, true)
             .setHandleAudioBecomingNoisy(true).setWakeMode(C.WAKE_MODE_LOCAL).build()

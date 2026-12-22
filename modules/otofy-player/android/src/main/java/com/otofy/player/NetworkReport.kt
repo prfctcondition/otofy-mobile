@@ -32,4 +32,9 @@ internal object NetworkReport {
     }
 
     @Synchronized fun report() = lines.joinToString("\n")
+
+    @Synchronized fun cached(source: String) {
+        lines.addFirst(if (source == "yt") "YT · CACHE" else "SC · CACHE")
+        if (lines.size > 12) lines.removeLast()
+    }
 }

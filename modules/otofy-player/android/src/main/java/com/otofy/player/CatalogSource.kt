@@ -7,7 +7,6 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
-import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.TransferListener
 import androidx.media3.exoplayer.source.*
 import androidx.media3.exoplayer.upstream.Allocator
@@ -38,19 +37,19 @@ internal class CatalogLoadPolicy : DefaultLoadErrorHandlingPolicy() {
 }
 
 @UnstableApi
-internal class CatalogFactory(private val base: MediaSource.Factory, private val data: DataSource.Factory) :
+internal class CatalogFactory(private val context: android.content.Context, private val base: MediaSource.Factory, private val data: DataSource.Factory) :
     MediaSource.Factory by base {
     override fun createMediaSource(item: MediaItem): MediaSource {
         val uri = item.localConfiguration?.uri
         if (uri?.scheme != "otofy") return base.createMediaSource(item)
         if (uri.host != "sc" && uri.host != "yt") return base.createMediaSource(item)
-        return CatalogSource(item, data)
+        return CatalogSource(context,item, data)
     }
 }
 
 // Select the protocol during preparation (including preload). Keep signed URLs out of MediaItems.
 @UnstableApi
-private class CatalogSource(private val item: MediaItem, private val data: DataSource.Factory) :
+private class CatalogSource(private val context: android.content.Context, private val item: MediaItem, private val data: DataSource.Factory) :
     CompositeMediaSource<Int>() {
     companion object { private val pool = Executors.newFixedThreadPool(3) }
     private var child: MediaSource? = null
@@ -68,8 +67,10 @@ private class CatalogSource(private val item: MediaItem, private val data: DataS
         task = pool.submit {
             val result = runCatching {
                 val id = requireNotNull(stable.lastPathSegment)
-                if (stable.host == "yt") Youtube.resolve(id,item.localConfiguration?.tag as? Song)
-                else Streams.soundCloud(id).let { Youtube.Audio(it.first,it.second) }
+                ListeningCache.prepare(context,stable,data) {
+                    if (stable.host == "yt") Youtube.resolve(id,item.localConfiguration?.tag as? Song)
+                    else Streams.soundCloud(id).let { Youtube.Audio(it.first,it.second) }
+                }
             }
             handler.post {
                 if (serial != generation) return@post
@@ -78,10 +79,7 @@ private class CatalogSource(private val item: MediaItem, private val data: DataS
                         else StreamFailure(FailureStage.SC_RESOLVE, it)
                     return@post
                 }
-                val resolver = ResolvingDataSource.Factory(data) { spec ->
-                    if (spec.uri == stable) spec.withUri(stream.uri).withAdditionalHeaders(stream.headers) else spec
-                }
-                val source = DefaultMediaSourceFactory(resolver).setLoadErrorHandlingPolicy(CatalogLoadPolicy()).createMediaSource(
+                val source = DefaultMediaSourceFactory(stream.factory).setLoadErrorHandlingPolicy(CatalogLoadPolicy()).createMediaSource(
                     item.buildUpon().setMimeType(if (stream.hls) MimeTypes.APPLICATION_M3U8 else MimeTypes.AUDIO_MPEG).build())
                 child = source
                 prepareChildSource(0, source)

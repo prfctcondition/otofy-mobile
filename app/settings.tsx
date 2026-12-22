@@ -1,7 +1,7 @@
 import Constants from 'expo-constants';
 import { languages,languageNames } from '../src/locales';
 import { router } from 'expo-router';
-import { useMemo, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Alert, Image, Pressable, ScrollView, StyleSheet, Switch, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import player from '../modules/otofy-player';
@@ -32,6 +32,18 @@ function Row({icon,label,onPress,hint,disabled,testID}:{testID?:string;icon:Glyp
 export default function Settings() {
   const { t, prefs, setPrefs, colors, songs, pick, busy, cloud } = useOtofy();
   const ru=prefs.language==='ru';
+  const [cache,setCache]=useState<number>();
+  useEffect(()=>{player.listeningCache(false).then(setCache).catch(()=>{});},[]);
+  const cacheLabel=ru?'Кэш треков':'Track cache';
+  function clearCache(){
+    Alert.alert(cacheLabel,ru?'Очистить кэш прослушивания? Скачанные вручную треки останутся.':
+      'Clear the listening cache? Manual downloads will be kept.',[
+      {text:t.cancel,style:'cancel'},
+      {text:ru?'Очистить':'Clear',style:'destructive',onPress:()=>{
+        player.listeningCache(true).then(setCache).catch(()=>Alert.alert(t.failed,t.storage));
+      }}
+    ]);
+  }
   const {width,fontScale}=useWindowDimensions();
   const stacked=width/fontScale<335;
   const accent=colors.dark?'#b9c9ff':'#2445ae';
@@ -109,6 +121,8 @@ export default function Settings() {
           <Row icon="sync-outline" label={t.external} onPress={()=>router.navigate('/external')}/>
           <Row icon="folder-open-outline" label={ru?'Импорт с устройства':'Import from device'} disabled={busy}
             hint={t.songCount(Object.keys(songs).length)+' · '+(usage/1048576).toFixed(1)+' MB'} onPress={pick}/>
+          <Row testID="track-cache" icon="layers-outline" label={cacheLabel} onPress={clearCache}
+            hint={(cache===undefined?'…':(cache/1048576).toFixed(1))+(ru?' из 512 МиБ · Очистить':' of 512 MiB · Clear')}/>
           <Row icon="swap-horizontal" label={t.transfer} onPress={()=>router.navigate('/transfer')}/>
           <Row icon="pulse-outline" label={ru?'Сетевой отчёт':'Network report'} onPress={()=>
             Alert.alert(ru?'Буферизация и трафик приложения':'Buffering and app traffic',
