@@ -5,8 +5,8 @@ import androidx.media3.common.util.UnstableApi
 import org.json.JSONObject
 import org.json.JSONArray
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
+import okhttp3.Call
+import okhttp3.Request
 import java.util.concurrent.Executors
 
 // Resolve on Media3 loader threads. Never put temporary URLs in queue snapshots.
@@ -17,7 +17,7 @@ internal object Streams {
 
     private class Search {
         @Volatile var stopped = false
-        @Volatile var connection: HttpURLConnection? = null
+        @Volatile var connection: Call? = null
     }
     private val pending = java.util.concurrent.ConcurrentHashMap<String, Search>()
     private val searches = Executors.newFixedThreadPool(3)
@@ -26,9 +26,8 @@ internal object Streams {
     fun cancel(key: String) {
         val job = pending.remove(key) ?: return
         job.stopped = true
-        job.connection?.let { c -> ExecutorsHolder.disconnect.execute { c.disconnect() } }
+        job.connection?.cancel()
     }
-    private object ExecutorsHolder { val disconnect = Executors.newSingleThreadExecutor() }
 
     fun search(text: String, direct: Boolean, offset: Int, key: String, promise: expo.modules.kotlin.Promise) {
         val job = Search()
@@ -51,22 +50,26 @@ internal object Streams {
     }
 
     private fun read(url: String): String {
-        val c = URL(url).openConnection() as HttpURLConnection
+        val c = AudioNetwork.client.newCall(Request.Builder().url(url)
+            .header("User-Agent","Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36").build())
         try {
             scope.get()?.let {
                 it.connection = c
                 if (it.stopped) throw IOException("Cancelled")
             }
-            c.connectTimeout = 6000
-            c.readTimeout = 9000
-            c.setRequestProperty("User-Agent","Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36")
-            if (c.responseCode != 200) throw CatalogHttp(c.responseCode)
-            return c.inputStream.bufferedReader().use { it.readText() }
-        } finally { scope.get()?.connection = null; c.disconnect() }
+            return c.execute().use {
+                if (it.code != 200) throw CatalogHttp(it.code)
+                it.body?.string() ?: throw IOException()
+            }
+        } finally { scope.get()?.connection = null }
     }
 
     private val streams = StreamCache<Pair<Uri,Boolean>> { android.os.SystemClock.elapsedRealtime() }
-    fun invalidate(id: String? = null) { streams.invalidate(id); Youtube.invalidate(id) }
+    fun invalidate(id: String? = null) {
+        if (id == null) AudioNetwork.client.connectionPool.evictAll()
+        streams.invalidate(id)
+        Youtube.invalidate(id)
+    }
 
     @Synchronized private fun clientId(): String {
         client?.let { return it }
@@ -155,6 +158,21 @@ internal object Streams {
     }
 
     fun soundCloud(id: String) = streams.resolve("SC:$id") { resolveSoundCloud(id) }
+
+    fun matchingStream(song: Song): Pair<Uri,Boolean>? {
+        if (song.durationMs <= 1 || song.artist.isBlank() || song.title.isBlank()) return null
+        val rows = query("$sc/search/tracks?q=" + Uri.encode(song.artist+" "+song.title) + "&limit=12")
+            .getJSONArray("collection")
+        for (i in 0 until rows.length()) {
+            val row = rows.getJSONObject(i)
+            if (!available(row)) continue
+            val artist = row.optJSONObject("publisher_metadata")?.optString("artist").orEmpty()
+                .ifBlank { row.optJSONObject("user")?.optString("username").orEmpty() }
+            if (song.sameRecording(Song(row.optString("title"),artist,row.optLong("duration"))))
+                return soundCloud(row.getLong("id").toString())
+        }
+        return null
+    }
 
     private fun resolveSoundCloud(id: String): Pair<Uri,Boolean> {
         require(Regex("[0-9]{1,18}").matches(id))

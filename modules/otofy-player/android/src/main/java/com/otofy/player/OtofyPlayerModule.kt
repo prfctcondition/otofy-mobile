@@ -13,6 +13,7 @@ import expo.modules.kotlin.modules.ModuleDefinition
 @androidx.media3.common.util.UnstableApi
 class OtofyPlayerModule : Module() {
     private val transfers = TransferFiles()
+    private val offline = OfflineAudio()
     private val main = Handler(Looper.getMainLooper())
     private var controller: MediaController? = null
     private var generation = 0
@@ -71,7 +72,16 @@ class OtofyPlayerModule : Module() {
 
     override fun definition() = ModuleDefinition {
         Name("OtofyPlayer")
-        Events("state", "failure")
+        Events("state", "failure", "downloadProgress")
+        AsyncFunction("offlineAudio") { key: String, title: String, artist: String, duration: Double, promise: expo.modules.kotlin.Promise ->
+            offline.start(requireNotNull(appContext.reactContext).applicationContext,key,Song(title,artist,duration.toLong()),promise) {
+                sendEvent("downloadProgress",mapOf("id" to key,"percent" to it))
+            }
+        }
+        Function("cancelAudio") { offline.cancel() }
+        AsyncFunction("exportAudio") { hash: String, title: String, artist: String ->
+            offline.export(requireNotNull(appContext.reactContext),hash,title,artist)
+        }
         AsyncFunction("connect") { connect() }.runOnQueue(Queues.MAIN)
         AsyncFunction("command") { action: String, value: Double ->
             val player = checkNotNull(controller) { "Плеер ещё не подключён" }
@@ -133,6 +143,7 @@ class OtofyPlayerModule : Module() {
         OnActivityEntersBackground { main.post { visible = false; main.removeCallbacks(progress) } }
         OnActivityEntersForeground { main.post { visible = true; connect() } }
         OnDestroy {
+            offline.close()
             main.post {
                 generation++
                 main.removeCallbacks(progress)

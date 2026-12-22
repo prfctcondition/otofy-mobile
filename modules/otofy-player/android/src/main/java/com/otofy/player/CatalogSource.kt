@@ -43,12 +43,7 @@ internal class CatalogFactory(private val base: MediaSource.Factory, private val
     override fun createMediaSource(item: MediaItem): MediaSource {
         val uri = item.localConfiguration?.uri
         if (uri?.scheme != "otofy") return base.createMediaSource(item)
-        if (uri.host == "yt") {
-            val source = Youtube.Source(item.localConfiguration?.tag as? Song)
-            val resolver = ResolvingDataSource.Factory(data) { spec -> source.resolve(spec) }
-            return DefaultMediaSourceFactory(resolver).setLoadErrorHandlingPolicy(CatalogLoadPolicy()).createMediaSource(item)
-        }
-        if (uri.host != "sc") return base.createMediaSource(item)
+        if (uri.host != "sc" && uri.host != "yt") return base.createMediaSource(item)
         return CatalogSource(item, data)
     }
 }
@@ -71,18 +66,23 @@ private class CatalogSource(private val item: MediaItem, private val data: DataS
         val handler = Handler(Looper.myLooper()!!)
         val stable = item.localConfiguration!!.uri
         task = pool.submit {
-            val result = runCatching { Streams.soundCloud(requireNotNull(stable.lastPathSegment)) }
+            val result = runCatching {
+                val id = requireNotNull(stable.lastPathSegment)
+                if (stable.host == "yt") Youtube.resolve(id,item.localConfiguration?.tag as? Song)
+                else Streams.soundCloud(id).let { Youtube.Audio(it.first,it.second) }
+            }
             handler.post {
                 if (serial != generation) return@post
                 val stream = result.getOrElse {
-                    failure = StreamFailure(FailureStage.SC_RESOLVE, it)
+                    failure = if (stable.host == "yt") it as? IOException ?: StreamFailure(FailureStage.YT_RESOLVE,it)
+                        else StreamFailure(FailureStage.SC_RESOLVE, it)
                     return@post
                 }
                 val resolver = ResolvingDataSource.Factory(data) { spec ->
-                    if (spec.uri == stable) spec.withUri(stream.first) else spec
+                    if (spec.uri == stable) spec.withUri(stream.uri).withAdditionalHeaders(stream.headers) else spec
                 }
                 val source = DefaultMediaSourceFactory(resolver).setLoadErrorHandlingPolicy(CatalogLoadPolicy()).createMediaSource(
-                    item.buildUpon().setMimeType(if (stream.second) MimeTypes.APPLICATION_M3U8 else MimeTypes.AUDIO_MPEG).build())
+                    item.buildUpon().setMimeType(if (stream.hls) MimeTypes.APPLICATION_M3U8 else MimeTypes.AUDIO_MPEG).build())
                 child = source
                 prepareChildSource(0, source)
             }

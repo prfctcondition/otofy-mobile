@@ -1,4 +1,4 @@
-import { DownloadBatch } from './downloads';
+import { DownloadBatch, downloadQueue } from './downloads';
 import { useCloud } from './cloud';
 import { getDocumentAsync } from 'expo-document-picker';
 import * as files from 'expo-file-system/legacy';
@@ -152,47 +152,82 @@ function useSession(fontsReady: boolean) {
   const [paused,setPaused] = useState(false);
   function pauseJob() { setPaused(downloading.current?.toggle() ?? false); }
   function cancelJob() { downloading.current?.cancel(); setPaused(false); }
-  async function download(rows:Hit[]) {
+  async function download(input:Hit[]) {
     if (downloading.current) return;
+    const rows = downloadQueue(input,songs);
+    if (!rows.length) return;
     const c = downloading.current = new DownloadBatch();
     const target = db.db;
-    let signIn = false;
-    let unavailable = 0;
-    let failed = 0;
+    const ru=prefs.language==='ru';
+    const failed:Hit[]=[];
+    const reasons=new Set<string>();
+    const stopNative=()=>player.cancelAudio();
+    c.signal.addEventListener('abort',stopNative);
+    let completed=0;
     try {
       for (const [i,row] of rows.entries()) {
         if (!await c.ready() || target !== db.db) break;
-        if (signIn && row.id?.startsWith('SC:')) continue;
-        setJob(t.downloads+' · '+(i+1)+'/'+rows.length);
+        const prefix=t.downloads+' · '+(i+1)+'/'+rows.length;
+        const progress=(percent:number)=>{if (!c.signal.aborted) setJob(prefix+' · '+percent+'% · '+row.title);};
+        progress(0);
         const file = files.cacheDirectory+'otofy-'+Date.now()+'.part';
+        const subscription=player.addListener('downloadProgress',event=>{
+          if(event.id===row.id)progress(event.percent);
+        });
         try {
-          const url = row.id?.startsWith('SC:') ? await player.soundCloudDownload(row.id.slice(3)) : await allowed(row.id!,c.signal);
-          if (c.signal.aborted) break;
-          if (url==='unavailable') { unavailable++; continue; }
-          if (!url) { signIn = true; continue; }
-          const task = files.createDownloadResumable(url,file);
-          const stop = () => { task.cancelAsync().catch(() => {}); };
-          c.signal.addEventListener('abort',stop);
-          const result = await task.downloadAsync().finally(() => c.signal.removeEventListener('abort',stop));
-          if (c.signal.aborted) break;
-          if (!result || result.status !== 200) throw Error();
-          const local = await player.importAudio(file,row.title);
-          if (c.signal.aborted || target !== db.db) break;
-          remember([row]);
-          db.link(row.id!,local);
+          let local;
+          if (row.id.startsWith('LOCAL:audius-')) {
+            const url=await allowed(row.id,c.signal);
+            if (c.signal.aborted) break;
+            const task=files.createDownloadResumable(url,file,{},({totalBytesWritten,totalBytesExpectedToWrite})=>{
+              if(totalBytesExpectedToWrite>0)progress(Math.floor(100*totalBytesWritten/totalBytesExpectedToWrite));
+            });
+            const stop=()=>{task.cancelAsync().catch(()=>{});};
+            c.signal.addEventListener('abort',stop);
+            const result=await task.downloadAsync().finally(()=>c.signal.removeEventListener('abort',stop));
+            if (c.signal.aborted) break;
+            if (result?.status!==200) throw Error();
+            local=await player.importAudio(file,row.title);
+          } else {
+            local=await player.offlineAudio(row.id,row.title,row.artist,row.duration??0);
+          }
+          if (c.signal.aborted || target!==db.db) break;
+          db.saveOnline([{...row,duration:row.duration||local.duration}],[]);
+          db.link(row.id,{...local,cover:local.cover||row.cover||''});
+          completed++;
           refresh();
-        } catch { if (!c.signal.aborted) failed++; }
-        finally { await files.deleteAsync(file,{idempotent:true}).catch(() => {}); }
+          await player.edit('bind',0,[{...local,id:row.id,audioId:local.id}]).catch(()=>{});
+        } catch (error) {
+          if (!c.signal.aborted) {
+            failed.push(row);
+            const code=String((error as {code?:string})?.code);
+            if (/^(BOT|DNS|HTTP_\d{3})$/.test(code)) reasons.add(code);
+          }
+        } finally {
+          subscription.remove();
+          if(row.id.startsWith('LOCAL:')) await files.deleteAsync(file,{idempotent:true}).catch(()=>{});
+        }
       }
-      if (!c.signal.aborted && target === db.db && (signIn || failed || unavailable)) {
-        const reason = prefs.language==='ru' ?
-          'Для скачивания SoundCloud требует вход на сайте сервиса. Вход в Otofy Cloud его не заменяет.' :
-          'SoundCloud requires sign-in on its website for downloads. Otofy Cloud sign-in is separate.';
-        const restricted = prefs.language==='ru'?'Автор не разрешил скачивание или лимит исчерпан':'Downloads disabled by the artist or limit reached';
-        Alert.alert(t.downloads,[signIn && reason,unavailable && restricted+' · '+unavailable,failed && t.failed+' · '+failed].filter(Boolean).join('\n'));
+      if (!c.signal.aborted && target===db.db) {
+        const summary=[(ru?'Сохранено':'Saved')+' · '+completed+'/'+rows.length,
+          failed.length ? t.failed+' · '+failed.length : '',[...reasons].join(', '),
+          reasons.has('BOT')?(ru?'YouTube запросил проверку. Точной замены в SoundCloud нет.':'YouTube requested verification. No matching SoundCloud track was available.'):'',
+          reasons.has('DNS')?(ru?'Проверьте DNS и соединение VPN.':'Check your DNS and VPN connection.'):''
+        ].filter(Boolean).join('\n');
+        if(failed.length) Alert.alert(t.downloads,summary,[
+          {text:t.cancel,style:'cancel'},
+          {text:ru?'Повторить ошибки':'Retry failed',onPress:()=>{if(target===db.db)void download(failed);}}
+        ]);
+        else Alert.alert(t.downloads,summary);
       }
-    } finally { downloading.current = null; setPaused(false); setJob(''); }
+    } finally {
+      c.signal.removeEventListener('abort',stopNative);
+      downloading.current=null;
+      setPaused(false);
+      setJob('');
+    }
   }
+
   function toggle() { send(status?.playing ? 'pause' : 'play'); }
   function like(id: string) {
     write(() => { db.toggleLike(id); cloud.dirty(); setLiked(db.likes()); });

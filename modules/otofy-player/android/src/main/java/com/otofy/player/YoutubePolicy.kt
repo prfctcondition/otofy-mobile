@@ -50,7 +50,17 @@ internal fun allowAlternative(reasons: Collection<Denial>) =
     reasons.any { it in setOf(Denial.REGION, Denial.UNAVAILABLE, Denial.LOGIN) } &&
         reasons.none { it in setOf(Denial.BOT, Denial.PRIVATE, Denial.AGE) }
 
+internal fun tryOtherCatalog(reasons: List<Denial>, dns: Boolean) =
+    (dns || Denial.BOT in reasons) && reasons.none { it == Denial.AGE || it == Denial.PRIVATE }
+
 internal data class Song(val title: String, val artist: String, val durationMs: Long) {
+    fun sameRecording(other: Song): Boolean {
+        if (artist.isBlank() || artist.lowercase() in setOf("unknown artist","unknown","various artists","youtube")) return false
+        val candidate = other.copy(title = other.title.removePrefix(other.artist + " - "))
+        return words(artist) == words(candidate.artist) && words(title) == words(candidate.title) &&
+            kotlin.math.abs(durationMs-other.durationMs) <= 5000 && matches(candidate)
+    }
+
     private fun words(value: String) = value.lowercase().split(Regex("""[^\p{L}\p{N}]+""")).filter { it.isNotBlank() }.toSet()
     private fun similar(a: Set<String>, b: Set<String>, limit: Double) =
         a.isNotEmpty() && a.intersect(b).size >= maxOf(a.size,b.size) * limit

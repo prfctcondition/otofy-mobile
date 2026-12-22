@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useOtofy, positionStore } from './context';
 import * as db from './library';
 import { clock } from './model';
+import { eligible } from './downloads';
 import { Art, Button, type Glyph, Icon, Label, s } from './ui';
 
 export function DownloadTrack({id,asRow=false,close}:{id:string;asRow?:boolean;close?:()=>void}) {
@@ -18,10 +19,20 @@ export function DownloadTrack({id,asRow=false,close}:{id:string;asRow?:boolean;c
   const icon=local?'checkmark-circle':'download-outline';
   function press() {
     close?.();
-    if (local) {Alert.alert(t.local,song.title);return;}
+    if (local) {
+      Alert.alert(t.local,song.title,[
+        {text:t.cancel,style:'cancel'},
+        {text:ru?'Сохранить в Music/Otofy':'Save to Music/Otofy',onPress:()=>{
+          player.exportAudio(song.audioId ?? id,song.title,song.artist)
+            .then(()=>Alert.alert(ru?'Файл сохранён':'File saved','Music/Otofy'))
+            .catch(()=>Alert.alert(t.failed,ru?'Для экспорта нужен Android 10 или новее и поддерживаемый формат.':'Export requires Android 10 or later and a supported format.'));
+        }}
+      ]);
+      return;
+    }
     if (job) {Alert.alert(job);return;}
-    if (id.startsWith('SC:') || id.startsWith('LOCAL:audius-')) {
-      void download([{id,source:id.startsWith('SC:')?'SC':'Audius',title:song.title,artist:song.artist,
+    if (eligible(id)) {
+      void download([{id,source:id.startsWith('YT:')?'YT':id.startsWith('SC:')?'SC':'Audius',title:song.title,artist:song.artist,
         duration:song.duration,cover:song.cover,url:''}]);
       return;
     }

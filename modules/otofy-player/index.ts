@@ -12,17 +12,21 @@ export type PlaybackState = {
   repeat: number; shuffle: boolean; queue?: Entry[]; pendingHistory: boolean;
 };
 type Events = {
+  downloadProgress: (event:{id:string;percent:number}) => void;
   state: (snapshot: PlaybackState) => void;
   failure: (error: { message: string }) => void;
 };
 export type Action = 'play' | 'pause' | 'previous' | 'next' | 'seek';
-export type Edit = 'profile' | 'set' | 'mix' | 'soon' | 'append' | 'jump' | 'up' | 'down' | 'remove' | 'clear' | 'shuffle' | 'repeat';
+export type Edit = 'bind' | 'profile' | 'set' | 'mix' | 'soon' | 'append' | 'jump' | 'up' | 'down' | 'remove' | 'clear' | 'shuffle' | 'repeat';
 
 declare class OtofyPlayer extends NativeModule<Events> {
   avatar(uri:string,x:number,y:number,zoom:number): Promise<string>;
   soundCloud(query:string, direct:boolean, offset:number, key:string): Promise<string>;
   cancelSearch(key:string): void;
   soundCloudDownload(id:string): Promise<string>;
+  offlineAudio(id:string,title:string,artist:string,duration:number):Promise<Omit<Song,'added'>>;
+  cancelAudio():void;
+  exportAudio(hash:string,title:string,artist:string):Promise<void>;
   networkReport(): string;
   copyPlaybackError(): Promise<void>;
   connect(): Promise<void>;

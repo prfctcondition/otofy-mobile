@@ -4,6 +4,13 @@ import {readFileSync} from 'node:fs';
 import ts from 'typescript';
 import * as online from '../src/online.ts';
 import * as pages from '../src/pages.ts';
+test('download queue keeps playlist order, skips bound files, repeats and invalid ids',async()=>{
+  const {downloadQueue}=await import('../src/downloads.ts');
+  const rows=['YT:abcdefghijk','SC:10','SC:10','YT:bad','SC:11','LOCAL:audius-Abc','local'].map(id=>({id}));
+  assert.deepEqual(downloadQueue(rows,{'SC:11':{audioId:'file'}}).map(r=>r.id),
+    ['YT:abcdefghijk','SC:10','LOCAL:audius-Abc']);
+});
+
 
 function catalog(player, fetch) {
   const js = ts.transpileModule(readFileSync('src/catalogs.ts','utf8'), {

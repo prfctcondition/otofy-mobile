@@ -3,7 +3,6 @@ package com.otofy.player
 import android.net.Uri
 import android.os.SystemClock.elapsedRealtime as now
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DataSpec
 import okhttp3.*
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -15,7 +14,7 @@ import java.util.concurrent.*
 
 @UnstableApi
 internal object Youtube {
-    private val http = OkHttpClient.Builder().cookieJar(CookieJar.NO_COOKIES)
+    private val http = AudioNetwork.client.newBuilder().cookieJar(CookieJar.NO_COOKIES)
         .connectTimeout(4,TimeUnit.SECONDS).callTimeout(6,TimeUnit.SECONDS)
         .followSslRedirects(false).build()
     private val workers = Executors.newFixedThreadPool(6)
@@ -45,28 +44,28 @@ internal object Youtube {
         }
     }
 
-    // An alternative belongs only to this MediaSource. Seeks must keep using the same recording.
-    class Source(private val song: Song?) {
-        private var replacement: String? = null
-        fun resolve(spec: DataSpec): DataSpec {
-            val original = requireNotNull(spec.uri.lastPathSegment)
-            require(validId.matches(original))
-            val net = network
-            val id = replacement ?: original
-            val link = try { lookup(net,id) } catch (failure: ResolutionFailure) {
-                if (song == null || replacement != null || !allowAlternative(failure.reasons) ||
-                    song.durationMs <= 1 || song.title.isBlank() || song.artist.isBlank()) throw failure
-                val next = try { alternative(original,song) } catch (e: Exception) {
-                    throw failure.extra("search=" + label(e))
-                } ?: throw failure.extra("search=NO_MATCH")
-                try {
-                    lookup(net,next).also { replacement = next }
-                } catch (other: ResolutionFailure) {
-                    throw failure.extra("search=MATCH\n" + other.trace)
-                }
+    data class Audio(val uri: Uri, val hls: Boolean = false, val headers: Map<String,String> = emptyMap())
+
+    fun resolve(original: String, song: Song?): Audio {
+        require(validId.matches(original))
+        val net = network
+        val link = try { lookup(net,original) } catch (failure: ResolutionFailure) {
+            if (song == null || song.durationMs <= 1 || song.title.isBlank() || song.artist.isBlank()) throw failure
+            if (tryOtherCatalog(failure.reasons,playbackCause(failure).endsWith(" DNS"))) {
+                val match = try { Streams.matchingStream(song) } catch (e: Exception) {
+                    throw failure.extra("sc=" + label(e))
+                } ?: throw failure.extra("sc=NO_MATCH")
+                return Audio(match.first,match.second)
             }
-            return spec.withUri(Uri.parse(link.url)).withAdditionalHeaders(mapOf("User-Agent" to link.profile.agent))
+            if (!allowAlternative(failure.reasons)) throw failure
+            val next = try { alternative(original,song) } catch (e: Exception) {
+                throw failure.extra("search=" + label(e))
+            } ?: throw failure.extra("search=NO_MATCH")
+            try { lookup(net,next) } catch (other: ResolutionFailure) {
+                throw failure.extra("search=MATCH\n" + other.trace)
+            }
         }
+        return Audio(Uri.parse(link.url),headers=mapOf("User-Agent" to link.profile.agent))
     }
 
     private fun lookup(net: Network, id: String): Link {

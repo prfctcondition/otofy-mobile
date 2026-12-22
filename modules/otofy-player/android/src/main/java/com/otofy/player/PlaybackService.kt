@@ -273,12 +273,14 @@ class PlaybackService : MediaSessionService() {
                 if (row == null) return
                 if (!row.audioId.startsWith("YT:") && !row.audioId.startsWith("SC:")) return
                 Streams.invalidate(row.audioId)
-                val networkError = error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                val dns = playbackCause(error).endsWith(" DNS")
+                val networkError = dns || error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
                     error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
                     networkManager.activeNetwork == null
                 if (networkError) resumeKey = row.key
                 if (networkManager.activeNetwork == null) return
-                val delay = StreamPolicy.retryDelay(code,networkError,retriedKey == row.key) ?: return
+                val delay = StreamPolicy.retryDelay(code,networkError,retriedKey == row.key)
+                    ?.coerceAtLeast(if (dns) 1700L else 0L) ?: return
                 retriedKey = row.key
                 // Reopen the stable catalog URI at the same position, resolving a fresh stream once.
                 handler.postDelayed({
@@ -384,6 +386,18 @@ class PlaybackService : MediaSessionService() {
         editing = true
         try {
             when (action) {
+                "bind" -> {
+                    val local = input.single()
+                    require(local.audioId.matches(Regex("[a-f0-9]{64}")))
+                    val position = player.currentPosition
+                    rows = rows.map { if (it.id == local.id) it.copy(audioId=local.audioId) else it }
+                    rows.forEachIndexed { i,row ->
+                        if (row.id == local.id) {
+                            player.replaceMediaItem(i,media(row))
+                            if (i == index) player.seekTo(i,position.coerceAtLeast(0))
+                        }
+                    }
+                }
                 "profile" -> {
                     lastFailure = null
                     Streams.invalidate()

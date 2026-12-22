@@ -87,7 +87,7 @@ export function Online({query,change}:{query:string;change:(q:string)=>void}) {
   const artists = [...new Map(rows.filter(r=>r.artist && r.artistUrl && link(r.artistUrl)?.source===r.source)
     .map(r=>[r.artistUrl,r])).values()].slice(0,5);
   const playable = rows.filter(r => r.id);
-  const files = playable.filter(r => r.downloads && !songs[r.id!]?.audioId);
+  const files = playable.filter(r => (r.source==='YT' || r.source==='SC' || r.downloads) && !songs[r.id!]?.audioId);
   return <View style={{gap:6}}>
     <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled">
       {(['Local','All',...sources,raw?'Raw':'Clean'] as const).map(x =>
