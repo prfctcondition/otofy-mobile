@@ -3,14 +3,14 @@
     "name": "Otofy",
     "icon": "./assets/otofy.png",
     "slug": "otofy-mobile",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "scheme": "otofy-dev",
     "platforms": [
       "android"
     ],
     "android": {
       "package": "com.otofy.mobile.dev",
-      "versionCode": 9,
+      "versionCode": 10,
       "adaptiveIcon": { "foregroundImage": "./assets/otofy-adaptive.png", "backgroundColor": "#1c3061" }
     },
     "plugins": [
@@ -18,6 +18,6 @@
       "expo-dev-client",
       "./plugins/windows-cmake.js"
     ],
-    "userInterfaceStyle": "automatic"
+    "userInterfaceStyle": "light"
   }
 }

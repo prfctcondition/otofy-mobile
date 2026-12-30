@@ -2,7 +2,7 @@ import { useFonts } from 'expo-font';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
-import { Animated, Appearance, Easing, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { Animated, Easing, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Session, useOtofy } from '../src/context';
 import { ActionSheet } from '../src/transport';
 
@@ -13,10 +13,6 @@ function Root() {
   const { width, height } = useWindowDimensions();
   const [scale] = useState(() => new Animated.Value(0));
   const [opacity] = useState(() => new Animated.Value(0));
-
-  useEffect(() => {
-    Appearance.setColorScheme(prefs.theme === 'system' ? 'auto' : prefs.theme);
-  }, [prefs.theme]);
 
   // Desktop-parity circular expanding reveal from tap coordinates (380ms cubic-bezier(0.22,1,0.36,1))
   useEffect(() => {
