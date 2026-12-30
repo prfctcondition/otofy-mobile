@@ -1,9 +1,9 @@
 import { router } from 'expo-router';
 import { type PropsWithChildren } from 'react';
-import { ScrollView, View, Pressable } from 'react-native';
+import { ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useOtofy } from './context';
-import { Background, Button, Label, s } from './ui';
+import { Background, Button, Label, SpringPressable, s } from './ui';
 
 export function Panel({title,children}:PropsWithChildren<{title:string}>) {
   const {t}=useOtofy();
@@ -18,8 +18,10 @@ export function Panel({title,children}:PropsWithChildren<{title:string}>) {
 
 export function Choice({title,active,press}:{title:string;active:boolean;press:()=>void}) {
   const {colors}=useOtofy();
-  return <Pressable onPress={press} accessibilityRole="button" accessibilityState={{selected:active}}
-    style={[s.center,{minHeight:48,paddingHorizontal:16,borderRadius:24,backgroundColor:active?colors.primary:colors.raised}]}>
-    <Label weight="bold" size={14} style={{color:active?colors.onPrimary:colors.ink}}>{title}</Label>
-  </Pressable>;
+  return <SpringPressable onPress={press} accessibilityRole="button" accessibilityState={{selected:active}} scaleTo={0.94}
+    style={[s.center,{minHeight:40,paddingHorizontal:15,borderRadius:999,
+      backgroundColor:active?colors.primary:colors.chip,
+      borderWidth:1,borderColor:active?colors.primary:colors.border}]}>
+    <Label weight="bold" size={13} style={{color:active?colors.onPrimary:colors.ink}}>{title}</Label>
+  </SpringPressable>;
 }

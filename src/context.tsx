@@ -1,5 +1,6 @@
 import { DownloadBatch, downloadQueue } from './downloads';
 import { useCloud } from './cloud';
+import { useConnect } from './connect';
 import { getDocumentAsync } from 'expo-document-picker';
 import * as files from 'expo-file-system/legacy';
 import { allowed, type Hit } from './online';
@@ -12,12 +13,40 @@ import { copy } from './copy';
 
 
 const dark = {
-  dark: true, bg: '#000000', ink: '#ffffff', muted: '#bdbdc2', primary: '#ffffff', onPrimary: '#000000',
-  panel: '#08080b', raised: '#151517', sheet: '#0e0e13', border: '#ffffff30', rail: '#ffffff38',
+  dark: true,
+  bg: '#000000',
+  ink: '#ffffff',
+  muted: 'rgba(255,255,255,0.62)',
+  dim: 'rgba(255,255,255,0.40)',
+  primary: '#ffffff',
+  onPrimary: '#000000',
+  panel: '#0d0d0d',
+  subtle: '#0a0a0a',
+  raised: '#151515',
+  sheet: '#0e0e0e',
+  border: 'rgba(255,255,255,0.09)',
+  borderStrong: 'rgba(255,255,255,0.16)',
+  rail: 'rgba(255,255,255,0.16)',
+  chip: '#161616',
+  accent: '#ffffff',
 };
 const light = {
-  dark: false, bg: '#eef2f7', ink: '#142347', muted: '#475569', primary: '#142347', onPrimary: '#fff',
-  panel: '#fffffff2', raised: '#ffffffcc', sheet: '#f8faff', border: '#ffffffee', rail: '#14234730',
+  dark: false,
+  bg: '#eef2f7',
+  ink: '#1c3061',
+  muted: '#4b5b7a',
+  dim: '#6b7a99',
+  primary: '#1c3061',
+  onPrimary: '#ffffff',
+  panel: 'rgba(255,255,255,0.88)',
+  subtle: 'rgba(255,255,255,0.74)',
+  raised: 'rgba(255,255,255,0.96)',
+  sheet: '#f8faff',
+  border: 'rgba(28,48,97,0.10)',
+  borderStrong: '#ffffff',
+  rail: 'rgba(28,48,97,0.15)',
+  chip: 'rgba(255,255,255,0.90)',
+  accent: '#1c3061',
 };
 
 type Menu = string | { ids: string[]; list?: db.Playlist; create?: boolean } | null;
@@ -37,6 +66,21 @@ function useSession(fontsReady: boolean) {
   const [status, setStatus] = useState<Status>();
   const scheme = useColorScheme();
   const colors = (prefs.theme === 'system' ? scheme : prefs.theme) === 'light' ? light : dark;
+  const [themeTransition, setThemeTransition] = useState<{ x: number; y: number; toDark: boolean; seq: number } | null>(null);
+  function switchTheme(next: 'system' | 'dark' | 'light', origin?: { x: number; y: number }) {
+    const nextDark = (next === 'system' ? scheme : next) !== 'light';
+    if (nextDark === colors.dark || prefs.reducedMotion) {
+      setPrefs(p => ({ ...p, theme: next }));
+      return;
+    }
+    setThemeTransition(prev => ({
+      x: origin?.x ?? 200,
+      y: origin?.y ?? 64,
+      toDark: nextDark,
+      seq: (prev?.seq ?? 0) + 1,
+    }));
+    setTimeout(() => setPrefs(p => ({ ...p, theme: next })), 180);
+  }
   const t = copy[prefs.language];
   const search = useMemo(() => indexCatalog(songs), [songs]);
   const pending = useRef(Promise.resolve());
@@ -228,6 +272,16 @@ function useSession(fontsReady: boolean) {
     }
   }
 
+  const lanConnect = useConnect({
+    status,
+    songs,
+    queue,
+    getPosition: positionStore.get,
+    send,
+    edit,
+    remember,
+  });
+
   function toggle() { send(status?.playing ? 'pause' : 'play'); }
   function like(id: string) {
     write(() => { db.toggleLike(id); cloud.dirty(); setLiked(db.likes()); });
@@ -244,7 +298,8 @@ function useSession(fontsReady: boolean) {
     else if (status.error) send('play');
   }
   const message = failure ? t.failure : status?.error ? t.playbackError : saveError ? t.storage : null;
-  return { cloud, remember, playOnline, download, job, paused, pauseJob, cancelJob, prefs, setPrefs, colors, t, fontsReady, status, message, retry, send, edit, toggle, like,
+  return { cloud, lanConnect, remember, playOnline, download, job, paused, pauseJob, cancelJob, prefs, setPrefs, colors, t, fontsReady, status, message, retry, send, edit, toggle, like,
+    themeTransition, clearThemeTransition: () => setThemeTransition(null), switchTheme,
     menu, setMenu, ready: !!status && !failure, songs, search, busy, pick: () => pick(), attach: (id: string) => pick(id), refresh, lists, mutate, liked, history,
     queue, clearHistory: () => collect(true) };
 }

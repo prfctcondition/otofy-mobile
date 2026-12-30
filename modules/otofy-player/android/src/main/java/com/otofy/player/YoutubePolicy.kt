@@ -2,6 +2,7 @@ package com.otofy.player
 
 internal enum class Profile(val client: String, val number: String, val version: String, val agent: String) {
     VISIONOS("VISIONOS","101","1.02","Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"),
+    TV_EMBEDDED("TVHTML5_SIMPLY_EMBEDDED_PLAYER","85","2.0","Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"),
     DIRECT_IOS("IOS","5","20.10.4","com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_2 like Mac OS X;)"),
     ANDROID_VR("ANDROID_VR","28","1.60.19","com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"),
     IOS("IOS","5","20.10.4",DIRECT_IOS.agent)
@@ -47,11 +48,12 @@ internal fun denial(status: String, reason: String): Denial {
 }
 
 internal fun allowAlternative(reasons: Collection<Denial>) =
-    reasons.any { it in setOf(Denial.REGION, Denial.UNAVAILABLE, Denial.LOGIN) } &&
-        reasons.none { it in setOf(Denial.BOT, Denial.PRIVATE, Denial.AGE) }
+    reasons.any { it in setOf(Denial.REGION, Denial.UNAVAILABLE, Denial.LOGIN, Denial.AGE) } &&
+        reasons.none { it in setOf(Denial.BOT, Denial.PRIVATE) }
 
 internal fun tryOtherCatalog(reasons: List<Denial>, dns: Boolean) =
-    (dns || Denial.BOT in reasons) && reasons.none { it == Denial.AGE || it == Denial.PRIVATE }
+    (dns || reasons.any { it in setOf(Denial.BOT, Denial.AGE, Denial.LOGIN, Denial.REGION, Denial.UNAVAILABLE) }) &&
+        reasons.none { it == Denial.PRIVATE }
 
 internal data class Song(val title: String, val artist: String, val durationMs: Long) {
     fun sameRecording(other: Song): Boolean {

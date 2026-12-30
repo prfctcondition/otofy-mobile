@@ -1,13 +1,13 @@
 import { router } from 'expo-router';
 import player from '../modules/otofy-player';
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { Alert, ActivityIndicator, Keyboard, FlatList, useWindowDimensions, TextInput, Modal, Pressable, ScrollView, Share, StyleSheet, View } from 'react-native';
+import { Alert, ActivityIndicator, Image, Keyboard, FlatList, useWindowDimensions, TextInput, Modal, Pressable, ScrollView, Share, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useOtofy, positionStore } from './context';
 import * as db from './library';
 import { clock } from './model';
 import { eligible } from './downloads';
-import { Art, Button, type Glyph, Icon, Label, s } from './ui';
+import { Art, Button, type Glyph, Icon, Label, SpringPressable, s } from './ui';
 
 export function DownloadTrack({id,asRow=false,close}:{id:string;asRow?:boolean;close?:()=>void}) {
   const {songs,prefs,t,job,download,attach,colors}=useOtofy();
@@ -53,32 +53,65 @@ export function Like({ id }: { id: string }) {
 }
 
 export function Progress({ compact = false }: { compact?: boolean }) {
-  const { colors, t, send, ready } = useOtofy();
-  const { position, duration } = useSyncExternalStore(positionStore.subscribe, positionStore.get);
+  const { colors, t, send, ready, lanConnect } = useOtofy();
+  const localPos = useSyncExternalStore(positionStore.subscribe, positionStore.get);
+  const remote = lanConnect.isControllingRemote ? lanConnect.remoteState : null;
+  const position = remote ? Math.round((remote.positionSec || 0) * 1000) : localPos.position;
+  const duration = remote ? Math.max(1000, Math.round((remote.durationSec || 0) * 1000)) : localPos.duration;
+  const canSeek = remote ? lanConnect.connected : ready;
+  const doSeek = (ms: number) => {
+    if (remote) lanConnect.sendRemoteCommand({ action: 'seek', positionSec: ms / 1000 });
+    else send('seek', ms);
+  };
   const [width, setWidth] = useState(1);
   const [drag,preview] = useState<number>();
   const time = drag ?? position;
   const target = (x:number)=>Math.max(0,Math.min(duration,Math.round(duration*x/width)));
-  const rail = <View pointerEvents="none" style={{ backgroundColor: colors.rail, height: compact ? 3 : 5, borderRadius: 4 }}>
-    <View style={{ width: `${100 * time / Math.max(1,duration)}%`, height: '100%', backgroundColor: colors.ink, borderRadius: 4 }}>
-      {!compact && <View style={[styles.thumb, { backgroundColor: colors.ink }]} />}
+  const rail = <View pointerEvents="none" style={{ backgroundColor: colors.rail, height: compact ? (drag !== undefined ? 6 : 4.5) : 5, borderRadius: compact ? 0 : 4 }}>
+    <View style={{ width: `${100 * time / Math.max(1,duration)}%`, height: '100%', backgroundColor: colors.ink, borderRadius: compact ? 0 : 4 }}>
+      {(!compact || drag !== undefined) && <View style={[styles.thumb, { backgroundColor: colors.ink, top: compact ? -3.5 : -4 }]} />}
     </View>
   </View>;
-  if (compact) return rail;
+  if (compact) {
+    return (
+      <View
+        testID="mini-seek"
+        accessible
+        accessibilityRole="adjustable"
+        accessibilityLabel={t.seek}
+        accessibilityValue={{ min: 0, max: duration, now: time, text: clock(time) }}
+        accessibilityState={{ disabled: !canSeek }}
+        style={{ paddingBottom: 11, marginBottom: -11, zIndex: 2 }}
+        onLayout={e => setWidth(Math.max(1, e.nativeEvent.layout.width))}
+        onStartShouldSetResponder={() => canSeek}
+        onMoveShouldSetResponder={() => canSeek}
+        onResponderGrant={e => preview(target(e.nativeEvent.locationX))}
+        onResponderMove={e => preview(target(e.nativeEvent.locationX))}
+        onResponderTerminate={() => preview(undefined)}
+        onResponderRelease={e => {
+          const next = target(e.nativeEvent.locationX);
+          preview(undefined);
+          doSeek(next);
+        }}
+      >
+        {rail}
+      </View>
+    );
+  }
   return <>
     <View testID="player-seek" accessible style={{ height: 48, justifyContent: 'center' }}
       accessibilityRole="adjustable" accessibilityLabel={t.seek}
       accessibilityValue={{ min: 0, max: duration, now: time, text: clock(time) }}
       accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
-      accessibilityState={{disabled:!ready}}
-      onAccessibilityAction={e => ready && send('seek',Math.max(0,Math.min(duration,
+      accessibilityState={{disabled:!canSeek}}
+      onAccessibilityAction={e => canSeek && doSeek(Math.max(0,Math.min(duration,
         position + (e.nativeEvent.actionName === 'increment' ? 2000 : -2000))))}
       onLayout={e => setWidth(Math.max(1, e.nativeEvent.layout.width))}
-      onStartShouldSetResponder={()=>ready}
+      onStartShouldSetResponder={()=>canSeek}
       onResponderGrant={e=>preview(target(e.nativeEvent.locationX))}
       onResponderMove={e=>preview(target(e.nativeEvent.locationX))}
       onResponderTerminate={()=>preview(undefined)}
-      onResponderRelease={e=>{preview(undefined);send('seek',target(e.nativeEvent.locationX));}}>{rail}</View>
+      onResponderRelease={e=>{preview(undefined);doSeek(target(e.nativeEvent.locationX));}}>{rail}</View>
     <View style={[s.space, { marginTop: -10, marginBottom: 4 }]} pointerEvents="none">
       <Label muted weight="mono" size={12}>{clock(time)}</Label>
       <Label muted weight="mono" size={12}>{clock(duration)}</Label>
@@ -119,27 +152,76 @@ export function Issue() {
 }
 
 export function Mini() {
-  const { colors, t, status, ready, toggle, songs } = useOtofy();
-  if (status && !status.id) return <Issue />;
-  return <View style={{ marginHorizontal: 8 }}>
+  const { colors, t, status, ready, toggle, send, songs, lanConnect } = useOtofy();
+  const remote = lanConnect.isControllingRemote ? lanConnect.remoteState : null;
+  if (!remote && status && !status.id) return <Issue />;
+  const playing = remote ? remote.isPlaying : Boolean(status?.playing);
+  const title = remote ? (remote.track?.title || lanConnect.desktopDevice?.name || 'Otofy Desktop') : songs[status?.id || '']?.title;
+  const artist = remote
+    ? `${lanConnect.desktopDevice?.name || 'PC'} · ${remote.track?.artist || ''}`.replace(/ · $/, '')
+    : (songs[status?.id || '']?.artist || t.unknown);
+  const canControl = remote ? lanConnect.connected : ready;
+  const onToggle = () => {
+    if (remote) lanConnect.sendRemoteCommand({ action: 'toggle' });
+    else toggle();
+  };
+  const onNext = () => {
+    if (remote) lanConnect.sendRemoteCommand({ action: 'next' });
+    else send('next');
+  };
+  return <View>
     <Issue />
-    {status ? <View style={[styles.mini, { backgroundColor: colors.dark ? '#141415' : '#ffffff99', borderColor: colors.dark ? '#ffffff39' : '#fffffffa', boxShadow:colors.dark?undefined:'0px 4px 16px #1423470c' }]}>
-      <View style={s.row}>
-        <Pressable accessibilityRole="button" testID="mini-open" accessibilityLabel={t.show + ', ' + songs[status.id]?.title}
-          onPress={() => router.navigate('/player')} style={[s.grow, s.row, { gap: 12, minHeight: 48 }]}>
-          <Art id={status.id} size={48} />
-          <View style={[s.grow,{paddingBottom:6}]}>
-            <Label weight="bold" numberOfLines={1} size={15}>{songs[status.id]?.title}</Label>
-            <Label muted numberOfLines={1} size={13}>{songs[status.id]?.artist || t.unknown}</Label>
+    {(remote || status) ? <View style={[styles.mini, {
+      backgroundColor: colors.dark ? '#0c0c0e' : '#ffffff',
+      borderBottomColor: colors.border,
+    }]}>
+      <Progress compact />
+      <View style={[s.row, { paddingLeft: 12, paddingRight: 10, paddingVertical: 8, gap: 6 }]}>
+        <Pressable accessibilityRole="button" testID="mini-open" accessibilityLabel={t.show + ', ' + title}
+          onPress={() => router.navigate('/player')} style={[s.grow, s.row, { gap: 11, minHeight: 44 }]}>
+          {remote ? (
+            remote.track?.artworkUrl ? (
+              <Image source={{ uri: remote.track.artworkUrl }} style={{ width: 44, height: 44, borderRadius: 8, backgroundColor: colors.raised }} />
+            ) : (
+              <View style={[s.center, { width: 44, height: 44, borderRadius: 8, backgroundColor: colors.raised }]}>
+                <Icon name="desktop-outline" size={20} color={colors.ink} />
+              </View>
+            )
+          ) : (
+            <Art id={status!.id} size={44} />
+          )}
+          <View style={s.grow}>
+            <Label weight="heavy" numberOfLines={1} size={14}>{title}</Label>
+            <View style={[s.row, { gap: 4 }]}>
+              {remote && <Icon name="desktop-outline" size={11} color="#10b981" />}
+              <Label muted numberOfLines={1} size={12} style={remote ? { color: '#10b981' } : undefined}>{artist}</Label>
+            </View>
           </View>
         </Pressable>
-        <Like id={status.id} />
-        {status.buffering ? <ActivityIndicator style={s.icon} color={colors.ink} /> :
-          <Button testID="mini-toggle" name={status.playing ? 'pause' : 'play'} label={status.playing ? t.pause : t.play}
-            disabled={!ready} press={toggle} />}
+        {remote ? (
+          <Button name="desktop-outline" label="Otofy Connect" color="#10b981" press={() => router.navigate('/connect')} />
+        ) : (
+          <Like id={status!.id} />
+        )}
+        {!remote && status?.buffering ? <ActivityIndicator style={{ width: 38, height: 38 }} color={colors.ink} /> :
+          <SpringPressable testID="mini-toggle" accessibilityRole="button" accessibilityLabel={playing ? t.pause : t.play}
+            disabled={!canControl} onPress={onToggle} scaleTo={0.9}
+            style={[s.center, {
+              width: 36, height: 36, borderRadius: 8,
+              backgroundColor: colors.primary,
+              opacity: !canControl ? 0.5 : 1,
+            }]}>
+            <View style={{ marginLeft: playing ? 0 : 1.5 }}>
+              <Icon name={playing ? 'pause' : 'play'} size={17} color={colors.onPrimary} />
+            </View>
+          </SpringPressable>}
+        <SpringPressable testID="mini-next" accessibilityRole="button" accessibilityLabel={t.next}
+          disabled={!canControl} onPress={onNext} scaleTo={0.88}
+          style={[s.center, { width: 34, height: 36, opacity: !canControl ? 0.4 : 1 }]}>
+          <Icon name="play-skip-forward" size={19} color={colors.ink} />
+        </SpringPressable>
       </View>
-      <View style={{marginLeft:60,marginTop:-3,marginRight:5}}><Progress compact /></View>
-    </View> : <Label muted style={{ padding: 8 }}>{t.connecting}</Label>}
+    </View> : <Label muted size={13} style={{ padding: 8 }}>{t.connecting}</Label>}
   </View>;
 }
 
@@ -150,17 +232,24 @@ export function TrackRow({ id, play, choose, checked, active, controls }: {
   const song = songs[id];
   if (!song) return null;
   const current = active ?? status?.id === id;
-  return <View style={[s.row, { borderRadius: 12, backgroundColor: current || checked ? colors.raised : 'transparent' }]}>
+  return <View style={[s.row, {
+    borderRadius: 14,
+    paddingLeft: 8,
+    paddingRight: 2,
+    backgroundColor: current || checked ? colors.panel : 'transparent',
+    borderWidth: current || checked ? 1 : 0,
+    borderColor: current || checked ? colors.border : 'transparent',
+  }]}>
     <Pressable accessibilityRole="button" testID={'track-' + id} disabled={!ready}
       onPress={checked !== undefined ? choose : !song.uri ? () => setMenu(id) : play} onLongPress={choose}
-      style={({ pressed }) => [s.row, s.grow, { minHeight: 64, paddingVertical: 6, gap: 12, opacity: pressed ? .55 : 1 }]}>
+      style={({ pressed }) => [s.row, s.grow, { minHeight: 62, paddingVertical: 6, gap: 12, opacity: pressed ? 0.6 : 1 }]}>
       {checked !== undefined && <Icon name={checked ? 'checkbox' : 'square-outline'} />}
-      <Art id={id} size={48} />
+      <Art id={id} size={46} />
       <View style={s.grow}>
-        <Label weight="bold" numberOfLines={1}>{song.title}</Label>
-        <Label muted size={13} numberOfLines={1}>{!song.uri ? t.unavailable + ' · ' : ''}{song.artist || t.unknown}</Label>
+        <Label weight="bold" size={14} numberOfLines={1}>{song.title}</Label>
+        <Label muted size={12} numberOfLines={1}>{!song.uri ? t.unavailable + ' · ' : ''}{song.artist || t.unknown}</Label>
       </View>
-      {current && status?.playing && <Icon name="volume-high" size={16} />}
+      {current && status?.playing && <Icon name="volume-high" size={15} color={colors.ink} />}
     </Pressable>
     {controls ?? (checked === undefined && <>
       <Like id={id} />
@@ -255,7 +344,7 @@ export function ActionSheet() {
   return <Modal transparent statusBarTranslucent animationType={prefs.reducedMotion ? 'none' : 'slide'} onRequestClose={close}>
     <View style={[styles.overlay, { paddingBottom: keyboardY ? Math.max(0, height - keyboardY) : 0 }]}>
       <Pressable accessible={false} style={StyleSheet.absoluteFill} onPress={close} />
-      <View style={[styles.sheet, { backgroundColor: colors.sheet, paddingBottom: 16 + insets.bottom }]}>
+      <View style={[styles.sheet, { backgroundColor: colors.sheet, borderTopWidth: 1, borderColor: colors.border, paddingBottom: 16 + insets.bottom }]}>
         <View style={[styles.handle, { backgroundColor: colors.rail }]} />
         <View style={s.space}>
           <Label size={22} numberOfLines={2} weight="heavy" style={s.grow}>{title}</Label>
@@ -268,10 +357,10 @@ export function ActionSheet() {
 }
 
 const styles = StyleSheet.create({
-  mini: { borderWidth: 1, borderRadius: 12, paddingLeft: 10, paddingRight:4, paddingVertical: 7, minHeight:64 },
-  thumb: { position: 'absolute', right: -7, top: -4, width: 14, height: 14, borderRadius: 7 },
-  overlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: '#0008' },
-  sheet: { paddingHorizontal: 20, paddingTop: 10, borderTopLeftRadius: 24, borderTopRightRadius: 24, maxHeight: '85%' },
-  handle: { width: 40, height: 4, alignSelf: 'center', borderRadius: 4, marginBottom: 10 },
-  item: { minHeight: 56, padding: 10, gap: 14, borderRadius: 12 },
+  mini: { borderRadius: 0, borderBottomWidth: StyleSheet.hairlineWidth, overflow: 'visible' },
+  thumb: { position: 'absolute', right: -6, top: -4, width: 13, height: 13, borderRadius: 7 },
+  overlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.62)' },
+  sheet: { paddingHorizontal: 20, paddingTop: 10, borderTopLeftRadius: 26, borderTopRightRadius: 26, maxHeight: '85%' },
+  handle: { width: 38, height: 4, alignSelf: 'center', borderRadius: 4, marginBottom: 10 },
+  item: { minHeight: 54, padding: 10, gap: 14, borderRadius: 14 },
 });

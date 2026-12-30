@@ -11,7 +11,7 @@
     "android": {
       "package": "com.otofy.mobile.dev",
       "versionCode": 9,
-      "adaptiveIcon": { "foregroundImage": "./assets/otofy.png", "backgroundColor": "#1c3061" }
+      "adaptiveIcon": { "foregroundImage": "./assets/otofy-adaptive.png", "backgroundColor": "#1c3061" }
     },
     "plugins": [
       "expo-router",

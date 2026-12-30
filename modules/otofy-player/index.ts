@@ -42,5 +42,6 @@ declare class OtofyPlayer extends NativeModule<Events> {
   flushTime():Promise<void>;
   history(): Promise<string>;
   acknowledge(key: string): Promise<void>;
+  discoverConnect(): Promise<string>;
 }
 export default requireNativeModule<OtofyPlayer>('OtofyPlayer');

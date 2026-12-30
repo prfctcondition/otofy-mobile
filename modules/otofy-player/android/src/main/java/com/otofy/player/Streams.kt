@@ -97,10 +97,15 @@ internal object Streams {
     }
 
     private fun page(text: String, direct: Boolean, offset: Int): String {
+        val isRelated = direct && text.startsWith("related:")
         val q = Uri.encode(text)
-        val result = if (direct) query("$sc/resolve?url=$q") else query("$sc/search/tracks?q=$q&limit=20&offset=$offset")
+        val result = when {
+            isRelated -> query("$sc/tracks/" + Uri.encode(text.removePrefix("related:")) + "/related?limit=25")
+            direct -> query("$sc/resolve?url=$q")
+            else -> query("$sc/search/tracks?q=$q&limit=20&offset=$offset")
+        }
         val rows = when {
-            !direct -> result.getJSONArray("collection")
+            !direct || isRelated -> result.getJSONArray("collection")
             result.optString("kind") == "user" -> query("$sc/users/" + result.getLong("id") + "/tracks?limit=50&offset=$offset").getJSONArray("collection")
             result.optString("kind") == "playlist" -> result.getJSONArray("tracks")
             else -> JSONArray().put(result)

@@ -44,10 +44,11 @@ export function rank(query: string, rows: Hit[], raw: boolean) {
     const trackTitle = artist && title.startsWith(artist+' ') ? title.slice(artist.length+1) : title;
     const artistAndTitle = trackQuery && (trackTitle === trackQuery || trackTitle.startsWith(trackQuery+' '));
 
+    const decorativeArtist = /[☆★✦✧♡♥♪♫🔥💀🥀]/.test(row.artist || '');
     const score = (artistAndTitle ? 900 : 0) + (artist && artist === q ? 2000 : 0) + match*500 + coverage(title)*100
       + (title === q ? 600 : title.startsWith(q) ? 300 : title.includes(q) ? 100 : 0)
       + (parts.length > 1 ? coverage(artist,tokens(parts[0]))*180 + coverage(title,tokens(parts[1]))*350 : 0)
-      + Math.log10(1+(row.plays || 0))*6*match + (row.source === 'YT' ? 5 : 0)
+      + Math.log10(1+(row.plays || 0))*6*match + (row.source === 'YT' ? 120 : 0) - (decorativeArtist ? 180 : 0)
       - (raw ? 0 : (noisy ? 500 : 0) + (soft.some(extra) ? 300 : 0) + (title.includes('lyrics') ? 220 : 0));
     return { row, score, match, noisy };
   });

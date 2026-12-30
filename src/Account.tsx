@@ -19,10 +19,10 @@ export function Account() {
   const [notice, setNotice] = useState('');
   const ru = prefs.language === 'ru';
   const disabled = cloud.loading || !ready || busy || !!job;
-  const panel = { backgroundColor: colors.panel, borderRadius: 16, padding: 14, gap: 12 };
+  const panel = { backgroundColor: colors.panel, borderWidth: 1, borderColor: colors.border, borderRadius: 20, padding: 16, gap: 12 };
   const input = {
-    flexGrow: 1, color: colors.ink, backgroundColor: colors.raised, borderRadius: 12,
-    paddingHorizontal: 14, minHeight: 52,
+    flexGrow: 1, color: colors.ink, backgroundColor: colors.chip, borderWidth: 1, borderColor: colors.border,
+    borderRadius: 14, paddingHorizontal: 14, minHeight: 50,
   };
   const avatar = cloud.avatarUrl?.startsWith('https://') ? cloud.avatarUrl : undefined;
   const passwordMismatch = register && confirm.length > 0 && password !== confirm;

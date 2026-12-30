@@ -84,19 +84,7 @@ class OtofyPlayerModule : Module() {
         }
         AsyncFunction("connect") { connect() }.runOnQueue(Queues.MAIN)
         AsyncFunction("command") { action: String, value: Double ->
-            val player = checkNotNull(controller) { "Плеер ещё не подключён" }
-            when (action) {
-                "play" -> {
-                    if (player.playbackState == Player.STATE_ENDED) player.seekTo(0, 0)
-                    if (player.playbackState == Player.STATE_IDLE) player.prepare()
-                    player.play()
-                }
-                "pause" -> player.pause()
-                "previous" -> player.seekToPrevious()
-                "next" -> player.seekToNextMediaItem()
-                "seek" -> player.seekTo(value.toLong().coerceAtLeast(0))
-                else -> error("Unknown command")
-            }
+            checkNotNull(PlaybackService.active) { "Плеер ещё не подключён" }.command(action, value.toLong())
             publish()
         }.runOnQueue(Queues.MAIN)
         AsyncFunction("readTransfer") { source: String ->
@@ -143,6 +131,52 @@ class OtofyPlayerModule : Module() {
         AsyncFunction("acknowledge") { key: String ->
             PlaybackService.active?.acknowledge(key)
         }.runOnQueue(Queues.MAIN)
+        AsyncFunction("discoverConnect") { promise: expo.modules.kotlin.Promise ->
+            Thread {
+                val found = linkedMapOf<String, org.json.JSONObject>()
+                var socket: java.net.DatagramSocket? = null
+                try {
+                    socket = java.net.DatagramSocket().apply {
+                        broadcast = true
+                        soTimeout = 350
+                    }
+                    val probe = "OTOFY_DISCOVER".toByteArray(Charsets.UTF_8)
+                    val targets = listOf("255.255.255.255", "10.0.2.2")
+                    for (host in targets) {
+                        runCatching {
+                            val addr = java.net.InetAddress.getByName(host)
+                            socket.send(java.net.DatagramPacket(probe, probe.size, addr, 49218))
+                        }
+                    }
+                    val deadline = System.currentTimeMillis() + 1200L
+                    val buf = ByteArray(4096)
+                    while (System.currentTimeMillis() < deadline) {
+                        val pkt = java.net.DatagramPacket(buf, buf.size)
+                        try {
+                            socket.receive(pkt)
+                            val text = String(pkt.data, 0, pkt.length, Charsets.UTF_8).trim()
+                            val obj = org.json.JSONObject(text)
+                            if (obj.optString("type") == "OTOFY_CONNECT_ANNOUNCE") {
+                                val senderIp = pkt.address?.hostAddress ?: ""
+                                if (senderIp.isNotBlank()) obj.put("senderIp", senderIp)
+                                val id = obj.optString("serverId").ifBlank { senderIp }
+                                found[id] = obj
+                            }
+                        } catch (_: java.net.SocketTimeoutException) {
+                            // keep waiting until deadline
+                        } catch (_: Exception) {
+                            // ignore malformed UDP packet
+                        }
+                    }
+                } catch (_: Exception) {
+                } finally {
+                    runCatching { socket?.close() }
+                }
+                val arr = org.json.JSONArray()
+                found.values.forEach { arr.put(it) }
+                promise.resolve(arr.toString())
+            }.start()
+        }
         OnActivityEntersBackground { main.post { visible = false; main.removeCallbacks(progress) } }
         OnActivityEntersForeground { main.post { visible = true; connect() } }
         OnDestroy {

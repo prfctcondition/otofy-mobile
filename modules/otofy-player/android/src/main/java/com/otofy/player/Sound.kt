@@ -13,12 +13,12 @@ import java.nio.ByteBuffer
 import kotlin.math.*
 
 internal data class Sound(val bands: DoubleArray = DoubleArray(10), val mono: Boolean = false,
-    val normalize: Boolean = false, val fade: Int = 0) {
+    val normalize: Boolean = false, val fade: Int = 1) {
     companion object {
         fun parse(json: String): Sound {
             val obj = JSONObject(json)
             return Sound(DoubleArray(10) { (obj.optJSONArray("bands")?.optDouble(it,0.0) ?: 0.0).coerceIn(-12.0,12.0) },
-                obj.optBoolean("mono"), obj.optBoolean("normalize"), obj.optInt("fade").coerceIn(0,12))
+                obj.optBoolean("mono"), obj.optBoolean("normalize"), obj.optInt("fade", 1).coerceIn(0,12))
         }
     }
 }
@@ -32,10 +32,11 @@ internal class Tone(val config: Sound, private val rate: Int, val analyze: Boole
     private val s1 = DoubleArray(20)
     private val s2 = DoubleArray(20)
     val levels = DoubleArray(10)
-    private var envelope = 0.0
+    private var rmsSq = 0.04
     private var scale = 1.0
-    private val attack = exp(-1.0 / (rate * 0.012))
-    private val release = exp(-1.0 / (rate * 0.6))
+    private val rmsAlpha = exp(-1.0 / (rate * 0.45))
+    private val gainAttack = exp(-1.0 / (rate * 0.08))
+    private val gainRelease = exp(-1.0 / (rate * 2.2))
     private val decay = exp(-1.0 / (rate * 0.15))
     init {
         for (i in hz.indices) {
@@ -51,26 +52,41 @@ internal class Tone(val config: Sound, private val rate: Int, val analyze: Boole
     }
 
     fun sample(value: Double, channel: Int): Double {
-        var x = value
+        var x = if (value.isFinite()) value else 0.0
         for (i in 0..9) {
             if (!analyze && gain[i] == 0.0) continue
             val j = i + channel * 10
             val band = k[i] * x + s1[j]
-            s1[j] = s2[j] - a1[i] * band
-            s2[j] = -k[i] * x - a2[i] * band
+            val nextS1 = s2[j] - a1[i] * band
+            val nextS2 = -k[i] * x - a2[i] * band
+            if (!band.isFinite() || !nextS1.isFinite() || !nextS2.isFinite()) {
+                s1[j] = 0.0
+                s2[j] = 0.0
+                continue
+            }
+            s1[j] = nextS1
+            s2[j] = nextS2
             x += gain[i] * band
             if (analyze && channel == 0) levels[i] = max(levels[i] * decay, abs(band))
         }
-        return x
+        return if (x.isFinite()) x else 0.0
     }
 
     fun volume(peak: Double): Double {
         if (!config.normalize) return 1.0
-        val speed = if (peak > envelope) attack else release
-        envelope = speed * envelope + (1 - speed) * peak
-        val target = (0.32 / max(envelope, 0.16)).coerceIn(0.1, 2.0)
-        scale += (target - scale) * (1 - if (target < scale) attack else release)
-        return scale
+        val safePeak = if (peak.isFinite()) peak else 0.0
+        // Smooth RMS loudness leveling matching Otofy Desktop (-15 dBFS target, -46 dBFS noise gate)
+        rmsSq = rmsAlpha * rmsSq + (1.0 - rmsAlpha) * (safePeak * safePeak)
+        if (!rmsSq.isFinite()) rmsSq = 0.04
+        val rms = sqrt(rmsSq)
+        if (rms < 0.005) return scale // noise gate: don't boost silence
+        val target = (0.178 / rms).coerceIn(0.32, 3.2)
+        val coeff = if (target < scale) gainAttack else gainRelease
+        scale = coeff * scale + (1.0 - coeff) * target
+        if (!scale.isFinite()) scale = 1.0
+        // Soft brickwall ceiling to prevent clipping
+        val ceiling = if (safePeak * scale > 0.96) 0.96 / max(safePeak, 1e-6) else scale
+        return min(scale, ceiling).coerceIn(0.1, 3.5)
     }
 }
 

@@ -8,6 +8,9 @@ import android.net.Network
 import android.net.Uri
 import android.app.PendingIntent
 import android.content.Intent
+import android.os.Bundle
+import androidx.core.app.NotificationManagerCompat
+import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
 import android.os.Handler
 import android.os.Looper
@@ -17,6 +20,10 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -35,6 +42,7 @@ class PlaybackService : MediaSessionService() {
     private var serial = 0
     private var lastPlayed = -1
     private var editing = false
+    private var closing = false
     private var events = JSONArray()
     private fun loadEvents(): JSONArray =
         runCatching { JSONArray(prefs.getString("history", "[]")) }.getOrDefault(JSONArray())
@@ -43,14 +51,29 @@ class PlaybackService : MediaSessionService() {
         fun json() = JSONArray(listOf(key, id, title, artist, duration, audioId, cover, album))
     }
     private var rows = listOf<Entry>()
+    private fun upgradeArtworkUrl(raw: String): String {
+        if (raw.isBlank()) return raw
+        var url = raw
+        if (url.contains("lh3.googleusercontent.com") || url.contains("yt3.ggpht.com") || url.contains("googleusercontent.com")) {
+            url = url.replace(Regex("=w\\d+-h\\d+[^&\\s]*"), "=w720-h720-l90-rj")
+            url = url.replace(Regex("=s\\d+-c[^&\\s]*"), "=s720-c")
+        } else if (url.contains("sndcdn.com")) {
+            url = url.replace("-large.", "-t500x500.").replace("-t200x200.", "-t500x500.")
+        } else if (url.contains("i.ytimg.com/vi/")) {
+            url = url.replace("/default.jpg", "/hqdefault.jpg").replace("/mqdefault.jpg", "/hqdefault.jpg")
+        }
+        return url
+    }
+
     private fun artwork(row: Entry): Uri? {
-        val uri = Uri.parse(row.cover)
+        val upgraded = upgradeArtworkUrl(row.cover)
+        val uri = Uri.parse(upgraded)
         if (uri.scheme == "https" && uri.host != null) return uri
         if (uri.scheme == "file" && row.audioId.matches(Regex("[a-f0-9]{64}"))) {
             return Uri.fromFile(java.io.File(filesDir,"audio/" + row.audioId + ".jpg"))
         }
         if (row.id.matches(Regex("YT:[A-Za-z0-9_-]{11}"))) {
-            return Uri.parse("https://i.ytimg.com/vi/" + row.id.drop(3) + "/hqdefault.jpg")
+            return Uri.parse("https://i.ytimg.com/vi/" + row.id.drop(3) + "/sddefault.jpg")
         }
         return null
     }
@@ -60,6 +83,11 @@ class PlaybackService : MediaSessionService() {
         .setMediaMetadata(MediaMetadata.Builder().setTitle(row.title).setArtist(row.artist)
             .setArtworkUri(artwork(row)).setAlbumTitle(row.album.ifBlank { null })
             .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC).setIsPlayable(true).build()).build()
+
+    private val musicAudioAttributes = AudioAttributes.Builder()
+        .setUsage(C.USAGE_MEDIA)
+        .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+        .build()
 
     private val processor = SoundProcessor()
     private var overlap: ExoPlayer? = null
@@ -120,17 +148,31 @@ class PlaybackService : MediaSessionService() {
 
     private val fadeTick = object : Runnable {
         override fun run() {
-            if (!player.isPlaying || player.duration <= 0) return
-            val next = rows.getOrNull(player.nextMediaItemIndex) ?: return
-            val length = minOf(processor.sound.fade * 1000L, player.duration / 2, next.duration / 2)
+            if (!player.isPlaying || player.duration <= 0) {
+                if (overlap != null || player.volume != 1f) cancelOverlap()
+                return
+            }
+            val next = rows.getOrNull(player.nextMediaItemIndex)
+            if (next == null) {
+                if (overlap != null || player.volume != 1f) cancelOverlap()
+                return
+            }
+            val nextDur = next.duration.takeIf { it > 0 } ?: 60_000L
+            val length = minOf(processor.sound.fade * 1000L, player.duration / 2, nextDur / 2)
             val remaining = player.duration - player.currentPosition
-            if (length >= 500 && remaining in 1..(length + 3500) && blocked != player.currentMediaItem?.mediaId) {
+            if (length >= 500 && remaining in 1..(length + 7500) && blocked != player.currentMediaItem?.mediaId) {
                 val second = overlap ?: runCatching {
                     val source = DefaultDataSource.Factory(this@PlaybackService)
                     val effects = SoundProcessor().apply { sound = processor.sound }
                     ExoPlayer.Builder(this@PlaybackService, SoundRenderers(this@PlaybackService, effects))
+                        .setLoadControl(DefaultLoadControl.Builder()
+                            .setBufferDurationsMsForStreaming(30_000, 60_000, 1_500, 4_000)
+                            .setPrioritizeTimeOverSizeThresholds(true)
+                            .setBufferDurationsMsForLocalPlayback(5_000, 15_000, 150, 500)
+                            .build())
                         .setMediaSourceFactory(CatalogFactory(applicationContext,DefaultMediaSourceFactory(source)
                             .setLoadErrorHandlingPolicy(CatalogLoadPolicy()), DefaultDataSource.Factory(this@PlaybackService)))
+                        .setAudioAttributes(musicAudioAttributes, false)
                         .build().also {
                             overlap = it
                             overlapId = next.key.toString()
@@ -146,14 +188,17 @@ class PlaybackService : MediaSessionService() {
                 }
                 if (remaining <= length && second.playbackState == Player.STATE_READY) {
                     if (!second.playWhenReady) second.play()
-                    val fraction = (1f - remaining.toFloat() / length).coerceIn(0f,1f)
-                    second.volume = fraction
-                    player.volume = 1f - fraction
+                    val fraction = (1f - remaining.toFloat() / length).coerceIn(0f, 1f)
+                    val angle = fraction * (Math.PI / 2.0)
+                    second.volume = kotlin.math.sin(angle).toFloat().coerceIn(0f, 1f)
+                    player.volume = kotlin.math.cos(angle).toFloat().coerceIn(0f, 1f)
                 } else if (second.playWhenReady) {
                     blocked = player.currentMediaItem?.mediaId
                     cancelOverlap()
                     return
                 }
+            } else if (overlap != null || player.volume != 1f) {
+                cancelOverlap()
             }
             schedule()
         }
@@ -209,7 +254,7 @@ class PlaybackService : MediaSessionService() {
                 .setBackBuffer(15_000, true).build())
             .setMediaSourceFactory(CatalogFactory(applicationContext,DefaultMediaSourceFactory(sources)
                 .setLoadErrorHandlingPolicy(CatalogLoadPolicy()), DefaultDataSource.Factory(this)))
-            .setAudioAttributes(AudioAttributes.DEFAULT, true)
+            .setAudioAttributes(musicAudioAttributes, true)
             .setHandleAudioBecomingNoisy(true).setWakeMode(C.WAKE_MODE_LOCAL).build()
         engine.setPreloadConfiguration(ExoPlayer.PreloadConfiguration(5_000_000L))
         val scheme = when (packageName.substringAfterLast(".")) {
@@ -222,10 +267,62 @@ class PlaybackService : MediaSessionService() {
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         val activity = PendingIntent.getActivity(this, 1, openPlayer,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val closeAction = SessionCommand("com.otofy.player.CLOSE", Bundle.EMPTY)
+        val closeButton = CommandButton.Builder(CommandButton.ICON_UNDEFINED)
+            .setCustomIconResId(android.R.drawable.ic_menu_close_clear_cancel)
+            .setDisplayName("Close")
+            .setSessionCommand(closeAction)
+            .setSlots(CommandButton.SLOT_OVERFLOW, CommandButton.SLOT_FORWARD_SECONDARY)
+            .build()
         setMediaNotificationProvider(DefaultMediaNotificationProvider.Builder(this).build().apply {
             setSmallIcon(R.drawable.otofy_notification)
         })
-        session = MediaSession.Builder(this, engine).setSessionActivity(activity).build()
+        session = MediaSession.Builder(this, engine)
+            .setSessionActivity(activity)
+            .setMediaButtonPreferences(listOf(closeButton))
+            .setCallback(object : MediaSession.Callback {
+                override fun onConnect(
+                    session: MediaSession,
+                    controller: MediaSession.ControllerInfo
+                ): MediaSession.ConnectionResult {
+                    val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
+                        .buildUpon()
+                        .add(closeAction)
+                        .build()
+                    return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                        .setAvailableSessionCommands(commands)
+                        .setAvailablePlayerCommands(MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS)
+                        .build()
+                }
+
+                override fun onCustomCommand(
+                    session: MediaSession,
+                    controller: MediaSession.ControllerInfo,
+                    customCommand: SessionCommand,
+                    args: Bundle
+                ): ListenableFuture<SessionResult> {
+                    if (customCommand.customAction == closeAction.customAction) {
+                        closing = true
+                        cancelOverlap()
+                        measure(true)
+                        save(true)
+                        player.playWhenReady = false
+                        player.pause()
+                        player.stop()
+                        runCatching { removeSession(session) }
+                        runCatching { NotificationManagerCompat.from(this@PlaybackService).cancelAll() }
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        handler.post {
+                            runCatching { NotificationManagerCompat.from(this@PlaybackService).cancelAll() }
+                            stopForeground(STOP_FOREGROUND_REMOVE)
+                            stopSelf()
+                        }
+                        return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                    }
+                    return super.onCustomCommand(session, controller, customCommand, args)
+                }
+            })
+            .build()
         runCatching {
             val data = JSONObject(requireNotNull(prefs.getString("queue", null)))
             val list = data.getJSONArray("rows")
@@ -315,6 +412,7 @@ class PlaybackService : MediaSessionService() {
             }
             override fun onEvents(player: Player, events: Player.Events) {
                 if (player.isPlaying) resumeKey = null
+                if (overlap == null && player.volume != 1f) player.volume = 1f
                 if (!editing) changed()
             }
         })
@@ -361,11 +459,42 @@ class PlaybackService : MediaSessionService() {
     }
 
     internal var version = 0
+    internal fun command(action: String, value: Long) {
+        when (action) {
+            "play" -> {
+                closing = false
+                if (session !in sessions) runCatching { addSession(session) }
+                if (player.playbackState == Player.STATE_ENDED) player.seekTo(0, 0)
+                if (player.playbackState == Player.STATE_IDLE) player.prepare()
+                player.play()
+            }
+            "pause" -> {
+                cancelOverlap()
+                player.pause()
+            }
+            "previous" -> {
+                cancelOverlap()
+                player.seekToPrevious()
+            }
+            "next" -> {
+                cancelOverlap()
+                player.seekToNextMediaItem()
+            }
+            "seek" -> {
+                cancelOverlap()
+                player.seekTo(value.coerceAtLeast(0))
+            }
+            else -> error("Unknown command")
+        }
+    }
+
     internal fun snapshot(includeQueue: Boolean): Map<String, Any?> {
         val index = player.currentMediaItemIndex
         val current = rows.getOrNull(index)
+        val isPlaying = player.isPlaying || (player.playWhenReady && player.playerError == null &&
+            player.playbackState != Player.STATE_ENDED && player.playbackState != Player.STATE_IDLE)
         val data = mutableMapOf<String, Any?>("id" to (current?.id ?: ""), "index" to index,
-            "playing" to player.isPlaying, "buffering" to (player.playbackState == Player.STATE_BUFFERING),
+            "playing" to isPlaying, "buffering" to (player.playbackState == Player.STATE_BUFFERING),
             "position" to player.currentPosition, "duration" to (player.duration.takeIf { it > 0 } ?: current?.duration ?: 1L),
             "error" to player.playerError?.errorCodeName, "shuffle" to order.shuffled,
             "repeat" to player.repeatMode, "pendingHistory" to (events.length() > 0))
@@ -413,6 +542,8 @@ class PlaybackService : MediaSessionService() {
                     player.clearMediaItems()
                 }
                 "set", "mix" -> {
+                    closing = false
+                    if (session !in sessions) runCatching { addSession(session) }
                     require(key in input.indices)
                     order.original = input.map { it.key }
                     order.pending = emptyList()
@@ -432,6 +563,8 @@ class PlaybackService : MediaSessionService() {
                     player.addMediaItems(pos, input.map(::media))
                 }
                 "jump" -> {
+                    closing = false
+                    if (session !in sessions) runCatching { addSession(session) }
                     require(at >= 0)
                     player.seekTo(at, 0)
                     player.prepare()
@@ -473,6 +606,11 @@ class PlaybackService : MediaSessionService() {
             editing = false
             changed()
         }
+    }
+
+    override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
+        if (closing) return
+        super.onUpdateNotification(session, startInForegroundRequired)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =

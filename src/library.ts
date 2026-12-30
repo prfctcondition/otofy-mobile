@@ -9,7 +9,43 @@ import { schema, removeDemos, trimHistory, recentHistory } from './schema';
 
 export type ListItem = { id: number; trackId: string; addedAt: number };
 export type Playlist = { id: number; name: string; pinned: number; items: ListItem[] };
-export type Settings = { sound?:{bands:number[];mono:boolean;normalize:boolean;fade:number}; pins?:string[]; waveArtists?:string[]; pinnedGenre?:boolean; language: import('./locales').Language; theme: 'system' | 'dark' | 'light'; reducedMotion: boolean; welcome: boolean };
+export type WeeklyMixCache = {
+  genreId: string;
+  title: string;
+  genreLabel: string;
+  subtitle: string;
+  generatedAt: number;
+  weekSeed: number;
+  coverArtworks: string[];
+  topArtists: string[];
+  tracks: {
+    id: string;
+    source: 'YT' | 'SC' | 'Audius';
+    title: string;
+    artist: string;
+    url: string;
+    duration?: number;
+    cover?: string;
+  }[];
+};
+export type WaveCache = {
+  artistsKey: string;
+  tracks: WeeklyMixCache['tracks'];
+};
+export type Settings = {
+  sound?: { bands: number[]; mono: boolean; normalize: boolean; fade: number };
+  pins?: string[];
+  waveArtists?: string[];
+  waveArtistAvatars?: Record<string, string>;
+  waveCache?: WaveCache;
+  favoriteGenres?: string[];
+  weeklyMixes?: Record<string, WeeklyMixCache>;
+  pinnedGenre?: boolean;
+  language: import('./locales').Language;
+  theme: 'system' | 'dark' | 'light';
+  reducedMotion: boolean;
+  welcome: boolean;
+};
 export let db = openDatabaseSync('otofy.db');
 let owner = '';
 export function switchProfile(id:string, prefs?:Settings) {

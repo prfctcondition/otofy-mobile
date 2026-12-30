@@ -192,7 +192,13 @@ internal object Youtube {
             Profile.IOS, Profile.DIRECT_IOS -> client.put("osName","iPhone").put("osVersion","18.2").put("deviceModel","iPhone16,2")
             else -> Unit
         }
-        val request = JSONObject().put("context",JSONObject().put("client",client)).put("videoId",id)
+        val context = JSONObject().put("client",client)
+        if (profile == Profile.TV_EMBEDDED) {
+            context.put("thirdParty", JSONObject().put("embedUrl", "https://www.youtube.com"))
+        }
+        val body = JSONObject().put("context",context).put("videoId",id)
+            .put("contentCheckOk", true).put("racyCheckOk", true)
+        val request = body
             .post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
             .header("User-Agent",profile.agent).header("X-Youtube-Client-Name",profile.number)
             .header("X-Youtube-Client-Version",profile.version)
@@ -211,7 +217,19 @@ internal object Youtube {
                 Uri.parse(it.optString("url")).host?.endsWith(".googlevideo.com") == true }
             // Avoid the API 37 Opus decoder crash after long seeks.
             .filter { android.os.Build.VERSION.SDK_INT != 37 || it.optString("mimeType").startsWith("audio/mp4") }
-            .sortedWith(compareByDescending<JSONObject> { it.optInt("itag") == 140 }.thenByDescending { it.optInt("bitrate") })
+            // Prefer Opus 251 (48kHz ~160kbps, matching OpenTune & Otofy Desktop) -> AAC 141 -> AAC 140 -> Opus 250 -> highest bitrate
+            .sortedWith(
+                compareByDescending<JSONObject> {
+                    when (it.optInt("itag")) {
+                        251 -> 5
+                        141 -> 4
+                        140 -> 3
+                        250 -> 2
+                        249 -> 1
+                        else -> 0
+                    }
+                }.thenByDescending { it.optInt("bitrate") }
+            )
         var error: IOException? = null
         for (format in candidates.take(3)) {
             val url = format.getString("url")

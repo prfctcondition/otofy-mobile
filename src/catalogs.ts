@@ -118,3 +118,136 @@ export async function searchPage(source:Source,query:string,signal:AbortSignal,r
 export async function searchSource(source:Source,query:string,signal:AbortSignal,raw=false):Promise<Hit[]> {
   return (await searchPage(source,query,signal,raw)).rows;
 }
+
+export type ArtistHit = { name: string; avatarUrl: string; channelId?: string };
+
+export function upgradeArtistThumb(url: string, size = 400): string {
+  if (!url) return '';
+  if (url.includes('googleusercontent.com') || url.includes('ggpht.com')) {
+    return url
+      .replace(/=w\d+-h\d+[^&?\s]*/i, `=w${size}-h${size}-l90-rj`)
+      .replace(/=s\d+-c[^&?\s]*/i, `=s${size}-c`);
+  }
+  return url;
+}
+
+export async function searchArtists(query: string, signal?: AbortSignal, thumbSize = 400): Promise<ArtistHit[]> {
+  const res = await fetch('https://music.youtube.com/youtubei/v1/search?prettyPrint=false', {
+    signal,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      context: { client: { clientName: 'WEB_REMIX', clientVersion: '1.20250915.03.00', hl: 'en' } },
+      query,
+      params: 'EgWKAQIgAWoKEAkQBRAKEAMQBA%3D%3D',
+    }),
+  });
+  if (!res.ok) return [];
+  const text = await res.text();
+  const hits: ArtistHit[] = [];
+  const seen = new Set<string>();
+  JSON.parse(text, (key, row) => {
+    if (key !== 'musicResponsiveListItemRenderer' || !row) return row;
+    const name = row.flexColumns?.[0]?.musicResponsiveListItemFlexColumnRenderer?.text?.runs?.[0]?.text?.trim();
+    const rawThumb = row.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails?.at(-1)?.url || '';
+    const channelId = row.navigationEndpoint?.browseEndpoint?.browseId;
+    if (name && rawThumb && !seen.has(name.toLowerCase())) {
+      seen.add(name.toLowerCase());
+      hits.push({ name, avatarUrl: upgradeArtistThumb(rawThumb, thumbSize), channelId });
+    }
+    return row;
+  });
+  return hits;
+}
+
+const RADIO_FOREIGN_RE = /[\u0600-\u06FF\u0900-\u097F\u0980-\u09FF\u0A00-\u0D7F\u0E00-\u0E7F\u0E80-\u0EFF\u1000-\u109F\u1780-\u17FF]/;
+const RADIO_NOISE_RE = /(:\s*official\b|\bofficial\s*channel\b|\breaction\b|\btutorial\b|\bkaraoke\b|\bfull\s*episode\b|\bpodcast\b|\bfull\s*album\b|\bhour\s*loop\b)/i;
+
+// Desktop parity (innertubeService.ts getRelatedTracks): YT Music native RDAMVM automix radio
+async function fetchYoutubeRadio(videoId: string, seedRef: string, signal: AbortSignal): Promise<Hit[]> {
+  const res = await fetch('https://music.youtube.com/youtubei/v1/next?prettyPrint=false', {
+    signal,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      context: { client: { clientName: 'WEB_REMIX', clientVersion: '1.20250915.03.00', hl: 'en' } },
+      videoId,
+      playlistId: 'RDAMVM' + videoId,
+      isAudioOnly: true,
+      enablePersistentPlaylistPanel: true,
+    }),
+  });
+  if (!res.ok) return [];
+  const text = await res.text();
+  const seedForeign = RADIO_FOREIGN_RE.test(seedRef);
+  const official: Hit[] = [];
+  const fallback: Hit[] = [];
+  const seen = new Set<string>([videoId]);
+
+  JSON.parse(text, (key, row) => {
+    if (key !== 'playlistPanelVideoRenderer' || !row) return row;
+    const vid = row.videoId;
+    if (!vid || !/^[\w-]{11}$/.test(vid) || seen.has(vid)) return row;
+    const title = row.title?.runs?.[0]?.text?.trim();
+    const bylineRuns: { text?: string; navigationEndpoint?: { browseEndpoint?: { browseId?: string } } }[] =
+      row.longBylineText?.runs || row.shortBylineText?.runs || [];
+    const artist = bylineRuns[0]?.text?.trim() || '';
+    const browseId = bylineRuns[0]?.navigationEndpoint?.browseEndpoint?.browseId || '';
+    const clock = row.lengthText?.runs?.[0]?.text || '';
+    const duration = /^\d+(:\d\d){1,2}$/.test(clock)
+      ? clock.split(':').reduce((n: number, v: string) => 60 * n + Number(v), 0) * 1000
+      : 180000;
+    if (!title || !artist) return row;
+    if (duration < 45_000 || duration > 10 * 60_000) return row;
+    if (RADIO_NOISE_RE.test(title) || RADIO_NOISE_RE.test(artist)) return row;
+    if (!seedForeign && (RADIO_FOREIGN_RE.test(title) || RADIO_FOREIGN_RE.test(artist))) return row;
+
+    seen.add(vid);
+    const thumb = row.thumbnail?.thumbnails?.at(-1)?.url || `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`;
+    const hit: Hit = {
+      id: 'YT:' + vid,
+      source: 'YT',
+      title,
+      artist,
+      artistUrl: /^UC[\w-]+$/.test(browseId) ? 'https://music.youtube.com/channel/' + browseId : undefined,
+      duration,
+      url: 'https://music.youtube.com/watch?v=' + vid,
+      cover: thumb,
+    };
+    if (/^UC[\w-]+$/.test(browseId)) official.push(hit);
+    else fallback.push(hit);
+    return row;
+  });
+
+  return official.length >= 6 ? official : [...official, ...fallback];
+}
+
+// Desktop parity: YT Music RDAMVM automix + SoundCloud /tracks/<id>/related
+export async function getTrackRadio(
+  trackId: string,
+  title: string,
+  artist: string,
+  signal: AbortSignal
+): Promise<Hit[]> {
+  const seedRef = `${artist} ${title}`.trim();
+  if (trackId.startsWith('YT:')) {
+    const vid = trackId.slice(3);
+    const ytRadio = await fetchYoutubeRadio(vid, seedRef, signal).catch(() => []);
+    if (ytRadio.length > 0) return ytRadio;
+  }
+  if (trackId.startsWith('SC:')) {
+    const scId = trackId.slice(3);
+    const scRes = await bounded(signal, 9000, child => scPage('related:' + scId, true, 0, child)).catch(() => null);
+    const validSc = (scRes?.rows || []).filter(r => r.id && r.id !== trackId && (!r.duration || r.duration > 35_000));
+    if (validSc.length > 0) return validSc;
+  }
+  // Fallback (local tracks or when primary catalog returned empty): find YT match and start native RDAMVM radio
+  if (seedRef) {
+    const ytHits = await searchSource('YT', seedRef, signal, false).catch(() => []);
+    const seedHit = ytHits.find(h => h.id?.startsWith('YT:'));
+    if (seedHit?.id) {
+      return await fetchYoutubeRadio(seedHit.id.slice(3), seedRef, signal).catch(() => []);
+    }
+  }
+  return [];
+}

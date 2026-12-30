@@ -79,8 +79,10 @@ private class CatalogSource(private val context: android.content.Context, privat
                         else StreamFailure(FailureStage.SC_RESOLVE, it)
                     return@post
                 }
-                val source = DefaultMediaSourceFactory(stream.factory).setLoadErrorHandlingPolicy(CatalogLoadPolicy()).createMediaSource(
-                    item.buildUpon().setMimeType(if (stream.hls) MimeTypes.APPLICATION_M3U8 else MimeTypes.AUDIO_MPEG).build())
+                val builtItem = if (stream.hls) item.buildUpon().setMimeType(MimeTypes.APPLICATION_M3U8).build() else item
+                val source = DefaultMediaSourceFactory(stream.factory)
+                    .setLoadErrorHandlingPolicy(CatalogLoadPolicy())
+                    .createMediaSource(builtItem)
                 child = source
                 prepareChildSource(0, source)
             }
