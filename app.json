@@ -3,14 +3,14 @@
     "name": "Otofy",
     "icon": "./assets/otofy.png",
     "slug": "otofy-mobile",
-    "version": "0.2.6",
+    "version": "0.2.7",
     "scheme": "otofy-dev",
     "platforms": [
       "android"
     ],
     "android": {
       "package": "com.otofy.mobile.dev",
-      "versionCode": 10,
+      "versionCode": 11,
       "adaptiveIcon": { "foregroundImage": "./assets/otofy-adaptive.png", "backgroundColor": "#1c3061" }
     },
     "plugins": [

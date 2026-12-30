@@ -74,7 +74,13 @@ export function enqueue(db:DB) {
         push({type:'reorder_tracks',playlistClientId,items});
       }
     }
-    for (const clientId of previous.keys()) if (clientId!==liked) push({type:'delete_playlist',clientId});
+    // Anti-wipe guard: if local DB unexpectedly lost all playlists (e.g. reset/race), never push mass delete_playlist ops to cloud
+    const priorNonLiked = before.filter(p => p.client !== liked).length;
+    const nextNonLiked = after.filter(p => p.client !== liked).length;
+    const blockMassDeletePush = priorNonLiked >= 3 && nextNonLiked === 0 && previous.size >= 3;
+    if (!blockMassDeletePush) {
+      for (const clientId of previous.keys()) if (clientId!==liked) push({type:'delete_playlist',clientId});
+    }
     db.runSync('UPDATE cloud_state SET snapshot=? WHERE id=1',JSON.stringify(after));
   });
 }
@@ -94,11 +100,14 @@ export function applyDelta(db:DB,d:Delta) {
       db.runSync('INSERT OR REPLACE INTO cloud_tracks VALUES (?,?)',String(t.id),id);
     }
     const local = (id:string)=>db.getFirstSync<{local:number}>('SELECT local FROM cloud_lists WHERE client=?',id)?.local;
+    const localCount = db.getFirstSync<{c:number}>('SELECT count(*) AS c FROM cloud_lists')?.c ?? 0;
+    const deleteTargets = d.playlists.filter(p => p.deletedAt && p.clientId && p.clientId !== liked && !ignored.has(p.clientId) && local(p.clientId));
+    const blockMassDeletePull = localCount >= 4 && deleteTargets.length >= Math.ceil(localCount * 0.75);
     for (const p of d.playlists) {
       if (!p.clientId || p.clientId===liked || ignored.has(p.clientId)) continue;
       const id = local(p.clientId);
       if (p.deletedAt) {
-        if (id) db.runSync('DELETE FROM playlists WHERE id=?',id);
+        if (id && !blockMassDeletePull) db.runSync('DELETE FROM playlists WHERE id=?',id);
       } else if (id) db.runSync('UPDATE playlists SET name=?,pinned=? WHERE id=?',p.title || 'Playlist',Number(!!p.isPinned),id);
       else {
         const row = db.runSync('INSERT INTO playlists(name,pinned) VALUES (?,?)',p.title || 'Playlist',Number(!!p.isPinned));

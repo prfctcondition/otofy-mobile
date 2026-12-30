@@ -165,12 +165,21 @@ function useSession(fontsReady: boolean) {
   function send(action: Action, value = 0) {
     player.command(action, value).catch(() => setFailure(true));
   }
+  const lanConnectRef = useRef<ReturnType<typeof useConnect> | null>(null);
+
   function edit(action: Edit, key = 0, ids: string[] = [], catalog = songs) {
     if (ids.length) {
       if (action === 'set') key = ids.slice(0, key).filter(id => catalog[id]?.uri).length;
       ids = ids.filter(id => catalog[id]?.uri);
       if (!ids.length) { Alert.alert(t.unavailable); return; }
       if (key >= ids.length) key = 0;
+    }
+    // When Desktop is the active Otofy Connect device, route track plays directly to Desktop so both devices never play at once
+    const remote = lanConnectRef.current;
+    if (remote?.isControllingRemote && ids.length && (action === 'set' || action === 'mix')) {
+      const targetSongs = ids.map(id => catalog[id]).filter(Boolean);
+      const startIndex = action === 'mix' ? Math.floor(Math.random() * targetSongs.length) : key;
+      if (remote.playRemoteTracks(targetSongs, startIndex)) return;
     }
     const data = ids.map(id => {
       const { title, artist, duration, album, cover } = catalog[id];
@@ -278,8 +287,23 @@ function useSession(fontsReady: boolean) {
     queue,
     getPosition: positionStore.get,
     send,
-    edit,
+    edit: (action, key = 0, ids = [], catalog = songs) => {
+      if (ids.length) {
+        if (action === 'set') key = ids.slice(0, key).filter(id => catalog[id]?.uri).length;
+        ids = ids.filter(id => catalog[id]?.uri);
+        if (!ids.length) return;
+        if (key >= ids.length) key = 0;
+      }
+      const data = ids.map(id => {
+        const { title, artist, duration, album, cover } = catalog[id];
+        return { id, title, artist, duration, album, cover, audioId: catalog[id].audioId ?? id };
+      });
+      player.edit(action, key, data).catch(() => setFailure(true));
+    },
     remember,
+  });
+  useEffect(() => {
+    lanConnectRef.current = lanConnect;
   });
 
   function toggle() { send(status?.playing ? 'pause' : 'play'); }

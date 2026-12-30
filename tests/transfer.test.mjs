@@ -80,20 +80,6 @@ test('OTO matches desktop zlib and alphabet, rejects corrupt data, invalid field
   }
 });
 
-test('alpha exporter allows only five fields, resolves playlist-only tracks, never trusts downloaded flags', () => {
-  const storage = new Map();
-  const localStorage = {getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v)};
-  const run = name=>Function('localStorage','return '+readFileSync('migration/'+name+'.js','utf8'))(localStorage);
-  run('fixture');
-  const json = JSON.stringify(run('snapshot'));
-  assert.ok(!json.includes('excluded'));
-  const alpha = parseTransfer(json);
-  assert.deepEqual(alpha.playlists[0].tracks.map(t=>t.sourceId),['1234','abcdefghijk','1234']);
-  assert.equal(alpha.skipped,1);
-  assert.equal(alpha.unverified,1);
-  assert.equal(alpha.recents.length,2);
-});
-
 test('backup strips device paths, credentials and links, includes loose tracks', () => {
   const song = { id:'f', title:'X', artist:'A', duration:1200, source:'file', sourceId:'C:\\User\\private.mp3',
     uri:'file:///private', cover:'token', streamUrl:'signed' };

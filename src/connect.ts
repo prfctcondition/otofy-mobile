@@ -252,6 +252,7 @@ export function useConnect(bridge: ConnectBridge) {
 
   const wsRef = useRef<WebSocket | null>(null);
   const bridgeRef = useRef(bridge);
+  const pendingSeekRef = useRef<{ trackId: string; posMs: number; autoPlay: boolean } | null>(null);
   useEffect(() => {
     bridgeRef.current = bridge;
   });
@@ -308,13 +309,9 @@ export function useConnect(bridge: ConnectBridge) {
         if (!ids.length) break;
         b.edit('set', startIdx, ids, catalog);
         const posMs = typeof cmd.positionSec === 'number' && cmd.positionSec > 1 ? Math.round(cmd.positionSec * 1000) : 0;
-        if (posMs > 0) {
-          setTimeout(() => {
-            bridgeRef.current.send('seek', posMs);
-            if (cmd.autoPlay === false) bridgeRef.current.send('pause', 0);
-          }, 350);
-        } else if (cmd.autoPlay === false) {
-          setTimeout(() => bridgeRef.current.send('pause', 0), 250);
+        const targetId = ids[startIdx] || ids[0];
+        if (posMs > 0 || cmd.autoPlay === false) {
+          pendingSeekRef.current = { trackId: targetId, posMs, autoPlay: cmd.autoPlay !== false };
         }
         break;
       }
@@ -328,7 +325,7 @@ export function useConnect(bridge: ConnectBridge) {
     }
   }, []);
 
-  const reportMobileState = useCallback(() => {
+  const reportMobileState = useCallback((overridePlaying?: boolean) => {
     const ws = wsRef.current;
     if (!ws || ws.readyState !== 1) return;
     const b = bridgeRef.current;
@@ -343,7 +340,7 @@ export function useConnect(bridge: ConnectBridge) {
 
     const payload: ConnectPlaybackState = {
       track: songToConnectSummary(activeSong),
-      isPlaying: Boolean(st?.playing),
+      isPlaying: overridePlaying !== undefined ? overridePlaying : Boolean(st?.playing),
       positionSec: Math.max(0, (pos.position || 0) / 1000),
       durationSec: Math.max(0, (pos.duration || activeSong?.duration || 0) / 1000),
       volume: 1,
@@ -611,24 +608,28 @@ export function useConnect(bridge: ConnectBridge) {
     };
   }, [saved, handleIncomingCommand, reportMobileState]);
 
-  // Push structural playback changes from Mobile to Desktop immediately
-  const prevLocalPlayingRef = useRef(false);
+  // Apply pending transfer seek as soon as ExoPlayer finishes buffering the handed-off track
+  useEffect(() => {
+    const pending = pendingSeekRef.current;
+    if (!pending || !bridge.status) return;
+    if (bridge.status.id === pending.trackId && !bridge.status.buffering) {
+      pendingSeekRef.current = null;
+      if (pending.posMs > 0) bridgeRef.current.send('seek', pending.posMs);
+      if (!pending.autoPlay) bridgeRef.current.send('pause', 0);
+    }
+  }, [bridge.status]);
+
+  // Enforce strict single-active-device invariant + push structural playback changes from Mobile to Desktop
   useEffect(() => {
     if (!connected) return;
-    reportMobileState();
-    const nowPlaying = Boolean(bridge.status?.playing);
-    // If user starts playing locally on phone while PC was active, claim active so PC pauses & switches
-    if (nowPlaying && !prevLocalPlayingRef.current && activeDeviceId && saved?.deviceId && activeDeviceId !== saved.deviceId) {
-      const ws = wsRef.current;
-      if (ws && ws.readyState === 1) {
-        try {
-          ws.send(JSON.stringify({ type: 'connect:claim_active' }));
-        } catch {
-          /* ignore */
-        }
+    // If Desktop (or another device) is active, Phone MUST NEVER play audio locally
+    if (activeDeviceId && saved?.deviceId && activeDeviceId !== saved.deviceId) {
+      if (bridge.status?.playing) {
+        bridgeRef.current.send('pause', 0);
       }
+      return;
     }
-    prevLocalPlayingRef.current = nowPlaying;
+    reportMobileState();
   }, [
     connected,
     bridge.status?.id,
@@ -781,6 +782,13 @@ export function useConnect(bridge: ConnectBridge) {
 
   const transferPlayback = useCallback(
     (toDeviceId: string) => {
+      const leavingPhone = Boolean(saved?.deviceId && toDeviceId !== saved.deviceId);
+      const wasPlayingOnPhone = Boolean(bridgeRef.current.status?.playing);
+      if (leavingPhone) {
+        // Flush freshest state (with pre-pause playing flag & exact position) BEFORE pausing Phone locally
+        reportMobileState(wasPlayingOnPhone);
+        if (wasPlayingOnPhone) bridgeRef.current.send('pause', 0);
+      }
       setActiveDeviceId(toDeviceId);
       setDevices(prev => prev.map(d => ({ ...d, isActive: d.deviceId === toDeviceId })));
       const ws = wsRef.current;
@@ -814,7 +822,26 @@ export function useConnect(bridge: ConnectBridge) {
       }).catch(() => {});
       return true;
     },
-    [saved, devices, sendRemoteCommand, handleIncomingCommand]
+    [saved, devices, sendRemoteCommand, handleIncomingCommand, reportMobileState]
+  );
+
+  const playRemoteTracks = useCallback(
+    (trackList: Song[], startIndex = 0) => {
+      const summaries = trackList
+        .map(s => songToConnectSummary(s))
+        .filter((x): x is ConnectTrackSummary => x !== null);
+      if (!summaries.length) return false;
+      const idx = Math.max(0, Math.min(startIndex, summaries.length - 1));
+      return sendRemoteCommand({
+        action: 'play_track',
+        targetDeviceId: activeDeviceId || 'desktop-local',
+        track: summaries[idx],
+        queue: summaries.slice(0, 40),
+        positionSec: 0,
+        autoPlay: true,
+      });
+    },
+    [activeDeviceId, sendRemoteCommand]
   );
 
   const desktopDevice = useMemo(
@@ -864,5 +891,6 @@ export function useConnect(bridge: ConnectBridge) {
     disconnect,
     sendRemoteCommand,
     transferPlayback,
+    playRemoteTracks,
   };
 }

@@ -141,7 +141,17 @@ class OtofyPlayerModule : Module() {
                         soTimeout = 350
                     }
                     val probe = "OTOFY_DISCOVER".toByteArray(Charsets.UTF_8)
-                    val targets = listOf("255.255.255.255", "10.0.2.2")
+                    val targets = linkedSetOf("255.255.255.255", "10.0.2.2")
+                    runCatching {
+                        val ifaces = java.net.NetworkInterface.getNetworkInterfaces()
+                        while (ifaces.hasMoreElements()) {
+                            val iface = ifaces.nextElement()
+                            if (!iface.isUp || iface.isLoopback) continue
+                            for (ia in iface.interfaceAddresses) {
+                                ia.broadcast?.hostAddress?.takeIf { it.isNotBlank() }?.let { targets.add(it) }
+                            }
+                        }
+                    }
                     for (host in targets) {
                         runCatching {
                             val addr = java.net.InetAddress.getByName(host)
